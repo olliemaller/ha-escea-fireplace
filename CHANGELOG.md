@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+Released 30 November 2026.
+
+- New logo and Home Assistant brand images, and a matching README header. No behaviour changes.
+
 ## 0.3.0
 
 Released 25 November 2026. Needs aioescea 0.1.4.
