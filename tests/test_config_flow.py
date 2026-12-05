@@ -15,6 +15,7 @@ from custom_components.escea_fireplace.const import (
     CONF_SERIAL,
     CONF_WEB_ENABLED,
     CONF_WEB_INTERVAL,
+    DATA_TRANSPORT,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
@@ -77,6 +78,8 @@ async def test_nothing_answers(hass: HomeAssistant) -> None:
         result["flow_id"], {CONF_HOST: FIRE_HOST}
     )
     assert result["errors"] == {"base": "cannot_connect"}
+    # No fire added: the shared UDP socket isn't left open.
+    assert not hass.data[DATA_TRANSPORT].is_open
 
 
 async def test_port_in_use(hass: HomeAssistant) -> None:

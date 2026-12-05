@@ -14,10 +14,11 @@ from aioescea import (
 from aioescea.protocol import Command, decode_identity
 
 from homeassistant.components import network
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 
-from .const import DATA_TRANSPORT, DISCOVERY_TIMEOUT
+from .const import CONF_GENERATION, DATA_TRANSPORT, DISCOVERY_TIMEOUT, DOMAIN, GEN2
 
 
 async def async_get_transport(hass: HomeAssistant) -> EsceaTransport:
@@ -39,9 +40,14 @@ async def async_get_transport(hass: HomeAssistant) -> EsceaTransport:
     return transport
 
 
-async def async_close_transport_if_unused(hass: HomeAssistant, in_use: bool) -> None:
-    """Close the shared transport when no fireplace needs it."""
+async def async_close_transport_if_unused(hass: HomeAssistant) -> None:
+    """Close the shared transport when no loaded (or loading) fireplace needs it."""
     transport: EsceaTransport | None = hass.data.get(DATA_TRANSPORT)
+    in_use = any(
+        e.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
+        and e.data.get(CONF_GENERATION, GEN2) == GEN2
+        for e in hass.config_entries.async_entries(DOMAIN)
+    )
     if transport is not None and not in_use:
         await transport.close()
 
@@ -56,9 +62,12 @@ async def async_broadcast_addresses(hass: HomeAssistant) -> list[str]:
 async def async_discover_fireplaces(hass: HomeAssistant) -> list[DiscoveredFireplace]:
     """Broadcast on every network and return the fires that answer."""
     transport = await async_get_transport(hass)
-    return await async_discover(
-        transport, await async_broadcast_addresses(hass), timeout=DISCOVERY_TIMEOUT
-    )
+    try:
+        return await async_discover(
+            transport, await async_broadcast_addresses(hass), timeout=DISCOVERY_TIMEOUT
+        )
+    finally:
+        await async_close_transport_if_unused(hass)
 
 
 async def async_identify(hass: HomeAssistant, host: str) -> DiscoveredFireplace:
@@ -69,6 +78,9 @@ async def async_identify(hass: HomeAssistant, host: str) -> DiscoveredFireplace:
     answers.
     """
     transport = await async_get_transport(hass)
-    frame = await transport.request(host, Command.SEARCH_FOR_FIRES)
+    try:
+        frame = await transport.request(host, Command.SEARCH_FOR_FIRES)
+    finally:
+        await async_close_transport_if_unused(hass)
     identity = decode_identity(frame)
     return DiscoveredFireplace(host=host, serial=identity.serial, pin=identity.pin)

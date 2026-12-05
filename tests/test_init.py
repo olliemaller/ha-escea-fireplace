@@ -391,7 +391,7 @@ async def test_conflict_with_core_escea(
 async def test_diagnostics_redacted(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    """The download hides the login, PIN and serial."""
+    """The download hides the login, PIN, serial and address."""
     from custom_components.escea_fireplace.diagnostics import (
         async_get_config_entry_diagnostics,
     )
@@ -401,6 +401,7 @@ async def test_diagnostics_redacted(
     assert data["password"] == REDACTED
     assert data["pin"] == REDACTED
     assert data["serial"] == REDACTED
+    assert data["host"] == REDACTED
     assert result["state"]["diagnostics"]["gas_drive"] == 23
 
 
