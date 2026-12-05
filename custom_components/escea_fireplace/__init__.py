@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from aioescea import EsceaPortInUseError
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import issue_registry as ir
@@ -57,14 +56,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> bo
     """Unload a config entry, closing the UDP socket if nothing else uses it."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        others = [
-            e
-            for e in hass.config_entries.async_entries(DOMAIN)
-            if e.entry_id != entry.entry_id
-            and e.state is ConfigEntryState.LOADED
-            and e.data.get(CONF_GENERATION, GEN2) == GEN2
-        ]
-        await async_close_transport_if_unused(hass, bool(others))
+        await async_close_transport_if_unused(hass)
     return unloaded
 
 
