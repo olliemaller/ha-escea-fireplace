@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+Released 7 December 2026.
+
+- Diagnostics now redact the fire's address along with the login, PIN and serial.
+- A setup flow that adds no fire no longer keeps UDP port 3300 open: discovery and identify close the shared socket when no loaded fireplace uses it.
+- Workflows: hassfest and the HACS action are pinned to commits.
+
 ## 0.3.1
 
 Released 30 November 2026.
