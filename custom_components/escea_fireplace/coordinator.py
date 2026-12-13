@@ -527,10 +527,13 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
 
     async def _async_send_pending(self) -> None:
         pending, self._pending = self._pending, {}
+        off_generation = self.fireplace.off_generation
         try:
             if "temperature" in pending:
                 await self.fireplace.async_set_temperature(pending["temperature"])
-            if "mode" in pending:
+            # An Off since these were taken drops the mode: boost or flame
+            # effect could light the fire.
+            if "mode" in pending and self.fireplace.off_generation == off_generation:
                 await self.fireplace.async_set_mode(pending["mode"])
             await self.fireplace.async_get_status()
         except EsceaError as err:
@@ -542,16 +545,23 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="web_unavailable"
             )
-        status = await self._async_command(self.fireplace.async_get_status)
+        # Taken before any await, so an Off during the reads below counts.
         off_generation = self.fireplace.off_generation
 
-        async def read_power() -> bool:
+        def check_not_turned_off() -> None:
             if self.fireplace.off_generation != off_generation:
                 raise EsceaStateError(
                     "the fire was turned off while the timer was saving, so the"
                     " timer was not saved; try again"
                 )
-            return (await self.fireplace.async_get_status()).is_on
+
+        status = await self._async_command(self.fireplace.async_get_status)
+
+        async def read_power() -> bool:
+            is_on = (await self.fireplace.async_get_status()).is_on
+            # Checked after the read: the POST follows with no await between.
+            check_not_turned_off()
+            return is_on
 
         # The library reads both timers fresh and checks the power again
         # right before sending, because the form also switches the fire.

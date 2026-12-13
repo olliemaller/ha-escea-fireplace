@@ -498,3 +498,31 @@ async def test_timer_save_after_off_leaves_an_off_fire_alone(
     ):
         await coordinator.async_set_timer(Timer(1, None, None, False))
     assert coordinator._verify_off
+
+
+async def test_off_during_timer_saves_first_read_stops_the_save(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_fire: FakeFire, fake_web: FakeWeb
+) -> None:
+    """An Off landing while the save reads the power counts, even if the
+    fire still reports on afterwards."""
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    coordinator = loaded.runtime_data
+    real_status = coordinator.fireplace.async_get_status
+    calls = 0
+
+    async def off_during_read():  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        status = await real_status()
+        if calls == 1:
+            await coordinator.fireplace.async_turn_off()
+            fake_fire.state.is_on = True  # not shut down yet
+        return status
+
+    with (
+        patch.object(coordinator.fireplace, "async_get_status", off_during_read),
+        pytest.raises(HomeAssistantError, match="turned off"),
+    ):
+        await coordinator.async_set_timer(Timer(1, None, None, False))
+    assert fake_web.saves == []
