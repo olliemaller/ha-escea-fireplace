@@ -60,7 +60,7 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | **Diagnostics** | Gas drive, flue and room fan drive, pilot valve, thermal cut-out, controller temperature and more, from the fire's own diagnostics page. |
 | **What it's doing** | Wi-Fi fires report starting, igniting, heating, pilot only, shutting down and errors, shown as the thermostat's action and a State sensor. Ethernet fires show "Lighting or shutting down" for the minute after a power change, when they ignore commands; anything you change in that minute is applied as soon as it's ready. |
 | **Finds itself** | Searches every network Home Assistant is on, offers new fires as they join the network, and follows the fire if its IP address changes. |
-| **Repairs** | Tells you if the fire's clock has drifted (so its timers run late), or if another Escea integration is fighting over the network port. |
+| **Repairs** | Tells you if the fire is still burning after being turned off, if the fire's clock has drifted (so its timers run late), or if another Escea integration is fighting over the network port. |
 | **Maximum run time** | Optional: turns the fire off after it has been on for 1 to 12 hours, in case it's left on. |
 | **Fault alerts** | Wi-Fi fires: a Fault event when the fire has to retry lighting, goes into error, or stores a new error, so you can send yourself a notification. |
 | **Safe by design** | Never re-sends an old command, so it can't re-light a fire someone turned off with the remote or the Escea app. Won't light the fire just because you picked a mode. Turning off is never refused. |
@@ -250,7 +250,7 @@ The fire's web page is slow, often 10 to 20 seconds a page. If it doesn't answer
 
 - The count starts when Home Assistant sees the fire on, and stops when it sees it off. Turning the fire off and on again starts a fresh count.
 - Nothing is saved over a restart. Home Assistant can't tell whether someone relit the fire while it was down, so a fire that's on when Home Assistant starts is counted from then. After a restart the fire can run longer than the limit, but it's never turned off early.
-- When it acts, it logs a warning and fires an `escea_fireplace_auto_off` event with the fire's `name`, `entry_id` and `hours`. If the fire doesn't answer, it tries again every 30 seconds.
+- When it acts, it logs a warning and fires an `escea_fireplace_auto_off` event with the fire's `name`, `entry_id` and `hours`. If the fire doesn't answer, it tries again every 30 seconds; if it's still on afterwards, every 2 minutes. After three tries a Repairs issue says the fire won't turn off.
 
 ## Run hours and gas use
 
