@@ -56,6 +56,9 @@ WEB_STALE_AFTER = timedelta(minutes=45)
 #: number, in case its DHCP address changed.
 REDISCOVER_AFTER_FAILURES = 3
 
+#: How often to check that the fire at the saved address is still ours.
+IDENTITY_INTERVAL = timedelta(minutes=10)
+
 #: Fire clock drift (minutes) that raises a Repairs issue, since the fire's
 #: own timers run on its clock.
 CLOCK_DRIFT_MINUTES = 5

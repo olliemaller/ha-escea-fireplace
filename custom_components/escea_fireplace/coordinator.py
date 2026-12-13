@@ -30,6 +30,7 @@ from aioescea import (
     mode_from_status,
     round_half_up,
 )
+from aioescea.protocol import Command, decode_identity
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
@@ -54,6 +55,7 @@ from .const import (
     DOMAIN,
     GEN2,
     GEN3,
+    IDENTITY_INTERVAL,
     LOGGER,
     REDISCOVER_AFTER_FAILURES,
     UPDATE_INTERVAL,
@@ -94,6 +96,9 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
     turned on) are held and sent once it's ready, but only temperature and
     mode, only while the fire is still on, and never POWER_ON. Any power
     change, from here or the remote, drops them.
+
+    An Off is checked once the fire is ready: if it's still burning, Off is
+    sent once more, and if that doesn't work either, a Repairs issue says so.
     """
 
     config_entry: EsceaConfigEntry
@@ -132,6 +137,10 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
         self._pending_power: bool | None = None
         self._ready_unsub: CALLBACK_TYPE | None = None
         self._web_running = False
+        self._verify_off = False
+        self._off_resent = False
+        self._identity_next = dt_util.utcnow()
+        self._wrong_fire = False
 
     @classmethod
     async def async_create(
@@ -176,8 +185,9 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
 
     async def _async_update_data(self) -> EsceaData:
         try:
+            await self._async_check_identity()
             status = await self.fireplace.async_get_status()
-        except EsceaConnectionError as err:
+        except EsceaError as err:
             self._failures += 1
             if self._failures >= REDISCOVER_AFTER_FAILURES:
                 await self._async_rediscover()
@@ -187,6 +197,15 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                 translation_placeholders={"host": self.fireplace.host},
             ) from err
         self._failures = 0
+        if self._wrong_fire:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="wrong_fireplace",
+                translation_placeholders={"host": self.fireplace.host},
+            )
+
+        if self._verify_off and self.fireplace.busy_remaining == 0:
+            status = await self._async_verify_off(status)
 
         prev = self.data.status if self.data else None
         if prev is not None and prev.is_on != status.is_on:
@@ -197,6 +216,7 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
             self._pending_power = None
         if not status.is_on:
             self._pending.clear()
+            async_still_on_issue(self.hass, self.config_entry, still_on=False)
 
         if self._pending and self.fireplace.busy_remaining == 0:
             await self._async_send_pending()
@@ -226,6 +246,53 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
             web_fresh=web_fresh,
             pending=dict(self._pending),
         )
+
+    async def _async_check_identity(self) -> None:
+        """Check every few minutes that the fire at this address is ours.
+
+        Status replies carry no serial number, so if DHCP swaps two fires'
+        addresses, each entry would silently control the other fire.
+        """
+        if not self._wrong_fire and dt_util.utcnow() < self._identity_next:
+            return
+        frame = await self.fireplace.transport.request(
+            self.fireplace.host, Command.SEARCH_FOR_FIRES
+        )
+        if decode_identity(frame).serial == self.serial:
+            self._wrong_fire = False
+            self._identity_next = dt_util.utcnow() + IDENTITY_INTERVAL
+            return
+        if not self._wrong_fire:
+            LOGGER.warning(
+                "Another fire answers at %s; looking for Escea %s",
+                self.fireplace.host,
+                self.serial,
+            )
+        self._wrong_fire = True
+        await self._async_rediscover()
+
+    async def _async_verify_off(self, status: Status) -> Status:
+        """After an Off, once the fire is ready: is it really off?"""
+        if not status.is_on:
+            self._verify_off = self._off_resent = False
+            return status
+        self._pending.clear()
+        if not self._off_resent:
+            LOGGER.warning(
+                "%s is still on after Off; sending Off again", self.config_entry.title
+            )
+            self._off_resent = True
+            try:
+                await self.fireplace.async_turn_off()
+                status = await self.fireplace.async_get_status()
+            except EsceaError as err:
+                LOGGER.warning("Couldn't send Off again: %s", err)
+            self._schedule_ready_refresh()
+            return status
+        LOGGER.error("%s is still on after Off was sent twice", self.config_entry.title)
+        self._verify_off = False
+        async_still_on_issue(self.hass, self.config_entry, still_on=True)
+        return status
 
     async def _async_rediscover(self) -> None:
         """Look for the fire by serial number in case its address changed."""
@@ -274,7 +341,7 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
         finally:
             self._web_running = False
         if self.data is not None:
-            self.async_set_updated_data(
+            self._async_publish(
                 replace(
                     self.data,
                     home_page=self._home_page,
@@ -282,6 +349,15 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                     web_fresh=self._web_is_fresh(),
                 )
             )
+
+    @callback
+    def _async_publish(self, data: EsceaData) -> None:
+        """Show new data without hiding a failed status poll."""
+        if self.last_update_success:
+            self.async_set_updated_data(data)
+        else:
+            self.data = data
+            self.async_update_listeners()
 
     async def async_refresh_web(self) -> None:
         """Read the web page now (the button), unless a read is already running.
@@ -345,8 +421,16 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
     # Commands ---------------------------------------------------------------
 
     async def _async_command[T](self, action: Callable[[], Awaitable[T]]) -> T:
+        if self._wrong_fire:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="wrong_fireplace",
+                translation_placeholders={"host": self.fireplace.host},
+            )
         try:
             return await action()
+        except EsceaBusyError:
+            raise
         except EsceaStateError as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -358,6 +442,12 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                 translation_domain=DOMAIN,
                 translation_key="unreachable",
                 translation_placeholders={"host": self.fireplace.host},
+            ) from err
+        except EsceaError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(err)},
             ) from err
 
     def _schedule_ready_refresh(self) -> None:
@@ -385,6 +475,7 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                 translation_placeholders={"seconds": f"{err.remaining:.0f}"},
             ) from err
         self._pending_power = True
+        self._verify_off = False
         if self.fireplace.busy_remaining:
             self._schedule_ready_refresh()
         await self.async_refresh()
@@ -394,6 +485,8 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
         self._pending.clear()
         await self._async_command(self.fireplace.async_turn_off)
         self._pending_power = False
+        self._verify_off = True
+        self._off_resent = False
         self._schedule_ready_refresh()
         await self.async_refresh()
 
@@ -430,7 +523,7 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
         self._pending[key] = value
         self._schedule_ready_refresh()
         if self.data:
-            self.async_set_updated_data(replace(self.data, pending=dict(self._pending)))
+            self._async_publish(replace(self.data, pending=dict(self._pending)))
 
     async def _async_send_pending(self) -> None:
         pending, self._pending = self._pending, {}
@@ -450,8 +543,14 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                 translation_domain=DOMAIN, translation_key="web_unavailable"
             )
         status = await self._async_command(self.fireplace.async_get_status)
+        off_generation = self.fireplace.off_generation
 
         async def read_power() -> bool:
+            if self.fireplace.off_generation != off_generation:
+                raise EsceaStateError(
+                    "the fire was turned off while the timer was saving, so the"
+                    " timer was not saved; try again"
+                )
             return (await self.fireplace.async_get_status()).is_on
 
         # The library reads both timers fresh and checks the power again
@@ -471,11 +570,32 @@ class EsceaCoordinator(DataUpdateCoordinator[EsceaData]):
                 translation_key="timer_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        finally:
+            if self.fireplace.off_generation != off_generation:
+                await self._async_reassert_off()
         self._web_last_ok = dt_util.utcnow()
         if self.data:
-            self.async_set_updated_data(
+            self._async_publish(
                 replace(self.data, home_page=self._home_page, web_fresh=True)
             )
+
+    async def _async_reassert_off(self) -> None:
+        """Off was asked for while a timer form, which carries the power
+        switch, was on its way. If the form lit the fire again, send Off."""
+        try:
+            if not (await self.fireplace.async_get_status()).is_on:
+                return
+            LOGGER.warning(
+                "%s was turned off while a timer was saving and is on again;"
+                " sending Off again",
+                self.config_entry.title,
+            )
+            await self.fireplace.async_turn_off()
+        except EsceaError as err:
+            LOGGER.warning("Couldn't check the fire after the timer save: %s", err)
+        self._verify_off = True
+        self._off_resent = False
+        self._schedule_ready_refresh()
 
     @callback
     def async_shutdown_timers(self) -> None:
@@ -514,6 +634,7 @@ class EsceaG3Coordinator(DataUpdateCoordinator[EsceaData]):
         self.client = EsceaNcapiClient(
             async_get_clientsession(hass), entry.data[CONF_HOST]
         )
+        self._off_generation = 0
 
     @property
     def supports_modes(self) -> bool:
@@ -548,6 +669,7 @@ class EsceaG3Coordinator(DataUpdateCoordinator[EsceaData]):
 
     async def async_turn_off(self) -> None:
         """Turn the fire off."""
+        self._off_generation += 1
         await self._async_set(on=False)
 
     async def async_set_temperature(self, temperature: float) -> None:
@@ -556,6 +678,7 @@ class EsceaG3Coordinator(DataUpdateCoordinator[EsceaData]):
 
     async def async_set_mode(self, mode: FireMode) -> None:
         """Set normal, boost or flame effect. Refused while off."""
+        off_generation = self._off_generation
         if mode is not FireMode.NORMAL:
             # Read the fire now, not the last poll: it may have been turned
             # off since, and boost or flame effect would then light it.
@@ -567,7 +690,8 @@ class EsceaG3Coordinator(DataUpdateCoordinator[EsceaData]):
                     translation_key="ncapi_failed",
                     translation_placeholders={"error": str(err)},
                 ) from err
-            if not status.is_on:
+            # An Off sent while that read was under way counts as off too.
+            if not status.is_on or self._off_generation != off_generation:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key="mode_while_off"
                 )
@@ -587,6 +711,26 @@ class EsceaG3Coordinator(DataUpdateCoordinator[EsceaData]):
     @callback
     def async_shutdown_timers(self) -> None:
         """Nothing to cancel."""
+
+
+@callback
+def async_still_on_issue(
+    hass: HomeAssistant, entry: EsceaConfigEntry, *, still_on: bool
+) -> None:
+    """Raise or clear the Repairs issue for a fire that won't turn off."""
+    issue_id = f"still_on_{entry.data[CONF_SERIAL]}"
+    if not still_on:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="still_on",
+        translation_placeholders={"name": entry.title},
+    )
 
 
 def clock_drift_minutes(clock: time | None, now: datetime) -> int | None:
@@ -610,5 +754,6 @@ __all__ = [
     "EsceaCoordinator",
     "EsceaData",
     "EsceaG3Coordinator",
+    "async_still_on_issue",
     "clock_drift_minutes",
 ]

@@ -8,6 +8,10 @@ saved over a restart: Home Assistant can't tell whether someone relit the
 fire while it was down, so a fire that's on at startup is counted from
 startup. After a restart a fire can run longer than the limit, but it's
 never turned off early.
+
+If the fire is still burning after an auto-off (the Off was acknowledged but
+didn't take, or wasn't answered), Off is tried again every couple of
+minutes, and after a few tries a Repairs issue says so.
 """
 
 from __future__ import annotations
@@ -19,7 +23,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 
 from .const import CONF_MAX_RUN_HOURS, EVENT_AUTO_OFF, LOGGER, UPDATE_INTERVAL
-from .coordinator import EsceaConfigEntry
+from .coordinator import EsceaConfigEntry, async_still_on_issue
+
+#: After an auto-off, how soon to try again if the fire is still on: after
+#: the 66 s shutdown window and a status poll.
+RETRY_AFTER = timedelta(minutes=2)
+#: Failed tries in a row before raising a Repairs issue.
+ISSUE_AFTER_TRIES = 3
 
 
 @callback
@@ -30,6 +40,8 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
         return
     coordinator = entry.runtime_data
     unsub: CALLBACK_TYPE | None = None
+    #: Off tries since the fire was last seen off. 0: not turned off yet.
+    tries = 0
 
     @callback
     def cancel() -> None:
@@ -39,8 +51,11 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
             unsub = None
 
     async def turn_off(_: datetime) -> None:
-        nonlocal unsub
+        nonlocal unsub, tries
         unsub = None
+        tries += 1
+        if tries >= ISSUE_AFTER_TRIES:
+            async_still_on_issue(hass, entry, still_on=True)
         LOGGER.warning(
             "%s has run for %s hours, the maximum run time; turning it off",
             entry.title,
@@ -50,21 +65,32 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
             await coordinator.async_turn_off()
         except HomeAssistantError as err:
             LOGGER.warning("Couldn't turn %s off, trying again: %s", entry.title, err)
+            cancel()
             unsub = async_call_later(hass, UPDATE_INTERVAL, turn_off)
             return
         hass.bus.async_fire(
             EVENT_AUTO_OFF,
             {"entry_id": entry.entry_id, "name": entry.title, "hours": hours},
         )
+        # Listeners only hear about changes, so if the fire still reads on,
+        # check() isn't called: arm the retry here.
+        if coordinator.data.status.is_on and unsub is None:
+            unsub = async_call_later(hass, RETRY_AFTER, turn_off)
 
     @callback
     def check() -> None:
-        nonlocal unsub
+        nonlocal unsub, tries
         # A missed poll keeps the last reading, so it doesn't stop the clock.
         if not coordinator.data.status.is_on:
+            if tries:
+                async_still_on_issue(hass, entry, still_on=False)
+            tries = 0
             cancel()
         elif unsub is None:
-            unsub = async_call_later(hass, timedelta(hours=hours), turn_off)
+            # Once the limit has been reached, a fire still on is retried
+            # soon, not given another full run.
+            delay = RETRY_AFTER if tries else timedelta(hours=hours)
+            unsub = async_call_later(hass, delay, turn_off)
 
     check()
     entry.async_on_unload(coordinator.async_add_listener(check))

@@ -40,12 +40,18 @@ async def async_get_transport(hass: HomeAssistant) -> EsceaTransport:
     return transport
 
 
-async def async_close_transport_if_unused(hass: HomeAssistant) -> None:
-    """Close the shared transport when no loaded (or loading) fireplace needs it."""
+async def async_close_transport_if_unused(
+    hass: HomeAssistant, *, ignore: str | None = None
+) -> None:
+    """Close the shared transport when no loaded (or loading) fireplace needs it.
+
+    ``ignore`` is the entry ID of a fireplace whose setup just failed.
+    """
     transport: EsceaTransport | None = hass.data.get(DATA_TRANSPORT)
     in_use = any(
         e.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
         and e.data.get(CONF_GENERATION, GEN2) == GEN2
+        and e.entry_id != ignore
         for e in hass.config_entries.async_entries(DOMAIN)
     )
     if transport is not None and not in_use:

@@ -44,9 +44,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> boo
         ) from err
     ir.async_delete_issue(hass, DOMAIN, "port_in_use")
 
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
     entry.async_on_unload(coordinator.async_shutdown_timers)
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        # Don't keep UDP 3300 while waiting to retry: other tools need it.
+        await async_close_transport_if_unused(hass, ignore=entry.entry_id)
+        raise
+    entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_setup_auto_off(hass, entry)
     return True
