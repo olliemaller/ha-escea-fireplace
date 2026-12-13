@@ -53,7 +53,8 @@
       "no_fireplaces": "No new Ethernet fires answered. Enter the IP address (Wi-Fi fires can't be found by searching).",
       "port_in_use": "Another program on this computer is using UDP port 3300, which fireplaces always reply to. Remove the other Escea integration, then try again.",
       "invalid_auth": "The web page didn't accept that login.",
-      "unknown": "Something unexpected went wrong. The logs have the details."
+      "unknown": "Something unexpected went wrong. The logs have the details.",
+      "invalid_host": "That isn't an IP address or hostname."
     },
     "abort": {
       "already_configured": "This fireplace is already added. Its address has been updated.",
@@ -251,6 +252,12 @@
     },
     "ncapi_failed": {
       "message": "The fireplace didn't accept the change: {error}"
+    },
+    "command_failed": {
+      "message": "The fireplace didn't accept the command: {error}"
+    },
+    "wrong_fireplace": {
+      "message": "A different fireplace answers at {host}. Commands are refused until this one is found again."
     }
   },
   "issues": {
@@ -265,6 +272,10 @@
     "clock_drift": {
       "title": "{name}'s clock is {minutes} minutes {direction}",
       "description": "The fireplace's own timers run on its clock, so they're switching it on and off {minutes} minutes off schedule. Set the time on the fireplace's remote or in the Escea app. If the clock keeps drifting, the fire may have lost power.\n\nTimers in Home Assistant automations aren't affected."
+    },
+    "still_on": {
+      "title": "{name} is still on after being turned off",
+      "description": "Home Assistant sent Off twice, and the fireplace still reports that it's burning. Check the fireplace now and turn it off with its remote or at the wall if needed.\n\nThis goes away once the fireplace reports off."
     }
   }
 }

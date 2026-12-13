@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import ipaddress
 import logging
+import re
 from typing import Any
 
 from aioescea import (
@@ -59,9 +61,23 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_FIREPLACE = "fireplace"
 
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
 
 def _title(serial: int) -> str:
     return f"Escea {serial}"
+
+
+def _valid_host(host: str) -> bool:
+    """Return True for an IP address or a hostname, and nothing else."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return bool(_HOSTNAME_RE.match(host))
+    return True
 
 
 class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -88,8 +104,10 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Search the network, or take an address."""
         errors: dict[str, str] = {}
-        if user_input is not None:
-            host = (user_input.get(CONF_HOST) or "").strip()
+        host = (user_input.get(CONF_HOST) or "").strip() if user_input else ""
+        if host and not _valid_host(host):
+            errors["base"] = "invalid_host"
+        elif user_input is not None:
             if host and (g3 := await self._async_probe_g3(host)) is not None:
                 return await self._async_create_g3(host, g3)
             try:
@@ -187,10 +205,22 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """A device with an Escea MAC address joined the network.
 
-        Wi-Fi fires answer the NCAPI; Ethernet fires answer UDP.
+        Wi-Fi fires answer the NCAPI; Ethernet fires answer UDP. UDP is tried
+        first, and a fire that's already set up isn't probed at all: the
+        Ethernet fires' web page is fragile.
         """
         self._mac = format_mac(discovery_info.macaddress)
-        if (g3 := await self._async_probe_g3(discovery_info.ip)) is not None:
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.data.get(CONF_MAC) == self._mac:
+                await self.async_set_unique_id(entry.unique_id)
+                self._abort_if_unique_id_configured(
+                    updates={CONF_HOST: discovery_info.ip}
+                )
+        try:
+            fire = await async_identify(self.hass, discovery_info.ip)
+        except EsceaError:
+            if (g3 := await self._async_probe_g3(discovery_info.ip)) is None:
+                return self.async_abort(reason="not_escea")
             await self.async_set_unique_id(g3.serial)
             self._abort_if_unique_id_configured(
                 updates={CONF_HOST: discovery_info.ip, CONF_MAC: self._mac}
@@ -198,10 +228,6 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
             self._g3 = (discovery_info.ip, g3)
             self.context["title_placeholders"] = {"name": f"Escea {g3.serial}"}
             return await self.async_step_confirm()
-        try:
-            fire = await async_identify(self.hass, discovery_info.ip)
-        except EsceaError:
-            return self.async_abort(reason="not_escea")
         await self.async_set_unique_id(str(fire.serial))
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: fire.host, CONF_MAC: self._mac}
@@ -340,7 +366,9 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
                 or str(entry.data[CONF_SERIAL]),
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
-        if user_input is not None and entry.data.get(CONF_GENERATION) == GEN3:
+        if user_input is not None and not _valid_host(user_input[CONF_HOST].strip()):
+            errors["base"] = "invalid_host"
+        elif user_input is not None and entry.data.get(CONF_GENERATION) == GEN3:
             host = user_input[CONF_HOST].strip()
             status = await self._async_probe_g3(host)
             if status is None:

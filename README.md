@@ -60,10 +60,10 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | **Diagnostics** | Gas drive, flue and room fan drive, pilot valve, thermal cut-out, controller temperature and more, from the fire's own diagnostics page. |
 | **What it's doing** | Wi-Fi fires report starting, igniting, heating, pilot only, shutting down and errors, shown as the thermostat's action and a State sensor. Ethernet fires show "Lighting or shutting down" for the minute after a power change, when they ignore commands; anything you change in that minute is applied as soon as it's ready. |
 | **Finds itself** | Searches every network Home Assistant is on, offers new fires as they join the network, and follows the fire if its IP address changes. |
-| **Repairs** | Tells you if the fire's clock has drifted (so its timers run late), or if another Escea integration is fighting over the network port. |
+| **Repairs** | Tells you if the fire is still burning after being turned off, if the fire's clock has drifted (so its timers run late), or if another Escea integration is fighting over the network port. |
 | **Maximum run time** | Optional: turns the fire off after it has been on for 1 to 12 hours, in case it's left on. |
 | **Fault alerts** | Wi-Fi fires: a Fault event when the fire has to retry lighting, goes into error, or stores a new error, so you can send yourself a notification. |
-| **Safe by design** | Never re-sends an old command, so it can't re-light a fire someone turned off with the remote or the Escea app. Won't light the fire just because you picked a mode. Turning off is never refused. |
+| **Safe by design** | Never re-sends an old command, so it can't re-light a fire someone turned off with the remote or the Escea app. Won't light the fire just because you picked a mode. Turning off is never refused, goes first, and nothing sent after it can relight the fire. See [Safety](#safety-off-always-wins). |
 
 ## Which integration is right for you?
 
@@ -96,6 +96,7 @@ That's it for Ethernet fires. On most of them the web page login is the serial n
 
 ### Requirements
 
+- **Home Assistant 2025.8 or later.** Version 0.4.0 installs **aioescea 0.2.0**, the library release that makes Off always win; Home Assistant installs it for you.
 - **Ethernet fires:** Home Assistant on the same network, or able to reach the fire on UDP 3300 (and TCP 80 for timers and diagnostics). Search only works on the same network; across VLANs, type the IP address. Your **router must answer pings** from the LAN: the fire pings its gateway every 50 seconds and restarts its network connection if there's no reply.
 - **Wi-Fi fires:** 2.4 GHz Wi-Fi, firmware 1.5.9 or later, NCAPI turned on, a DHCP reservation, and Home Assistant able to reach the fire on TCP 80.
 
@@ -167,6 +168,16 @@ Mode and the thermostat's presets are on gas fires only. In flame effect mode th
 - **Timers, clock and diagnostics** come from the fire's web page on port 80, read every 10 minutes (change it in **Configure**, or turn it off). The web server can only handle the odd request and stops answering if pushed, so it's read gently and backed off if it struggles. If it hasn't been read for 45 minutes, those entities show unavailable rather than an old value.
 - **After it's turned on or off, the fire ignores commands for about 66 seconds** while it lights or purges (clears the firebox with its fan after turning off). Temperature and mode changes in that time are held and sent when it's ready, as long as the fire is still on. Nothing is ever held for a fire that's been turned off, and turning on is never held.
 - **Choosing Boost or Flame effect while the fire is off would light it** (that's how Escea fires work), so it's refused. Turn it on first; you can pick the mode straight away.
+
+### Safety: Off always wins
+
+The fire is gas, so turning it off is treated differently from everything else.
+
+- **Off jumps the queue.** An Off is sent ahead of any change still waiting to go, and is never held or refused.
+- **Nothing sent after an Off can relight the fire.** If you turn it on and straight off again, or pick Boost or Flame effect while Off is being sent, the later command is dropped rather than lighting a fire you just turned off. Wi-Fi fires get the same check for Boost and Flame effect.
+- **The lighting window is checked.** On Ethernet fires an Off sent while the fire is lighting or purging is checked again once the fire is ready, about 68 seconds later. If it's still burning, Off is sent once more; if that fails too, a Repairs issue says the fire won't turn off. Modes held during the lighting window are dropped.
+- **Timer saves can't undo an Off.** The fire's timer form also carries its power switch. A save that hasn't gone yet is stopped if you turn the fire off; after one that has, the fire is read and turned off again if the form relit it.
+- **Unavailable means unavailable.** A good read of the web page doesn't mark the entities available while the fire itself isn't answering. If DHCP gives the fire's address to a different fire (the serial number doesn't match), the entities go unavailable and commands are refused until the right fire is found.
 
 ## Automations
 
@@ -250,7 +261,7 @@ The fire's web page is slow, often 10 to 20 seconds a page. If it doesn't answer
 
 - The count starts when Home Assistant sees the fire on, and stops when it sees it off. Turning the fire off and on again starts a fresh count.
 - Nothing is saved over a restart. Home Assistant can't tell whether someone relit the fire while it was down, so a fire that's on when Home Assistant starts is counted from then. After a restart the fire can run longer than the limit, but it's never turned off early.
-- When it acts, it logs a warning and fires an `escea_fireplace_auto_off` event with the fire's `name`, `entry_id` and `hours`. If the fire doesn't answer, it tries again every 30 seconds.
+- When it acts, it logs a warning and fires an `escea_fireplace_auto_off` event with the fire's `name`, `entry_id` and `hours`. If the fire doesn't answer, it tries again every 30 seconds; if it's still on afterwards, every 2 minutes. After three tries a Repairs issue says the fire won't turn off.
 
 ## Run hours and gas use
 

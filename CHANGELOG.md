@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+Released 13 December 2026. Safety release. Needs aioescea 0.2.0.
+
+**Gas safety**
+
+- Off always wins (aioescea 0.2.0). Pressing On and then Off quickly, or choosing Boost or Flame effect while Off was being sent, could leave the fire burning. Off is now sent ahead of anything else, and nothing that could light the fire is sent after it. Wi-Fi fires get the same check for Boost and Flame effect.
+- An Off is checked once the fire is ready (about 68 s later). If the fire is still burning, Off is sent once more; if that doesn't work either, a Repairs issue says the fire won't turn off. Modes held while the fire lit are dropped.
+- Turning the fire off while a timer was saving could be undone, because the timer form also carries the power switch. A save that hasn't been sent yet is now stopped, and after one that has, the fire is read and turned off again if the form relit it.
+- Maximum run time: if the fire is still on after an auto-off, Off is tried again every 2 minutes instead of after another full run, and after three tries a Repairs issue is raised.
+
+**Fixes**
+
+- A web page read no longer marks the entities available while the fire itself isn't answering.
+- Every few minutes the integration checks that the fire at the saved address is still the same one (its serial number). If DHCP has given the address to another fire, the entities go unavailable and commands are refused until the right fire is found.
+- A malformed reply from the fire counts as a failed poll (and toward rediscovery) instead of logging a traceback, and gives a translated error for commands.
+- UDP port 3300 is released while a failed setup waits to retry.
+- The address you type must be an IP address or hostname.
+- DHCP discovery no longer probes a fire that's already set up (it only updates the address), and tries UDP before the Wi-Fi fires' HTTP API, so the Ethernet fires' fragile web page isn't hit.
+- Workflows: every action is pinned to a commit, checkouts don't keep the token, the release workflow's write access is limited to the jobs that need it, and Dependabot watches the actions.
+
 ## 0.3.2
 
 Released 7 December 2026.
