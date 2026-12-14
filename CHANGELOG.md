@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Needs aioescea 0.3.0.
+
+- UDP port 3300 can be shared with other programs on the same machine (Linux and macOS), so a second Home Assistant or another Escea tool no longer stops this one from starting. Fires always reply to port 3300, so each fire still answers only one of them; the README explains the limit.
+
 ## 0.4.0
 
 Released 13 December 2026. Safety release. Needs aioescea 0.2.0.

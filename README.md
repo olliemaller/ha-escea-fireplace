@@ -79,7 +79,7 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | Clock drift warning | ✓ | | |
 | Can't re-light a fire turned off elsewhere | ✓ | [No](https://github.com/lazdavila/pescea/issues/8) | ✓ |
 
-**Use only one.** Escea fires always reply to UDP port 3300, so only one program per computer can hear them. Remove the built-in Escea integration (and the old snikch custom component) before adding this one. This integration warns you in Repairs if it finds another.
+**Use only one.** Escea fires always reply to UDP port 3300, so only one program per computer hears each fire, even when the port is shared. Remove the built-in Escea integration (and the old snikch custom component) before adding this one. This integration warns you in Repairs if it finds another.
 
 ## Quick start
 
@@ -280,7 +280,7 @@ with unit `MJ`, device class **Energy** and state class **Total increasing**. It
 
 ## Known limitations
 
-- **Ethernet fires:** only one program per host can use UDP port 3300, so this can't run alongside another Escea integration, or alongside a second Home Assistant on the same machine.
+- **Ethernet fires:** fires always reply to UDP port 3300. On Linux and macOS the port is shared (aioescea 0.3.0), so a second Home Assistant or another Escea tool on the same machine can start alongside this one, but the operating system gives each fire's replies to only one of them; the other keeps going unavailable for that fire. To run two that control the same fire, give each its own IP address or use two machines. On Windows, or if the other program won't share, a Repairs issue says the port is taken.
 - **Ethernet fires** ignore commands for about 66 seconds after turning on or off. Temperature and mode are held until then; turning on again isn't.
 - **Wi-Fi fires** have no timers or diagnostics through Escea's API, and can't be found by searching: they need a DHCP reservation.
 - Fan boost and flame effect are on gas fires only.

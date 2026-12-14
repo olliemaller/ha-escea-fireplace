@@ -27,7 +27,7 @@
     "aioescea"
   ],
   "requirements": [
-    "aioescea==0.2.0"
+    "aioescea==0.3.0"
   ],
   "version": "0.4.0"
 }

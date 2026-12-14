@@ -24,7 +24,7 @@ from .const import CONF_GENERATION, DATA_TRANSPORT, DISCOVERY_TIMEOUT, DOMAIN, G
 async def async_get_transport(hass: HomeAssistant) -> EsceaTransport:
     """Return the shared transport, opening it on first use.
 
-    Raises EsceaPortInUseError if another program has UDP 3300.
+    Raises EsceaPortInUseError if another program has UDP 3300 and won't share it.
     """
     transport: EsceaTransport | None = hass.data.get(DATA_TRANSPORT)
     if transport is None:
