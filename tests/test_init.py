@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import time as dt_time, timedelta
+import socket
 from unittest.mock import patch
 
 from aioescea.protocol import Command
@@ -16,6 +17,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.escea_fireplace.const import CONF_WEB_ENABLED, DOMAIN
 from custom_components.escea_fireplace.coordinator import clock_drift_minutes
+from custom_components.escea_fireplace.transport import async_get_transport
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
@@ -366,8 +368,6 @@ async def test_port_in_use(
     hass: HomeAssistant, entry: MockConfigEntry, udp_port: int, fake_fire: FakeFire
 ) -> None:
     """Another program on UDP 3300 raises a Repairs issue."""
-    import socket
-
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", udp_port))
         entry.add_to_hass(hass)
@@ -375,6 +375,19 @@ async def test_port_in_use(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.SETUP_RETRY
         assert ir.async_get(hass).async_get_issue(DOMAIN, "port_in_use")
+
+
+@pytest.mark.skipif(not hasattr(socket, "SO_REUSEPORT"), reason="no SO_REUSEPORT")
+async def test_port_shared_with_another_program(
+    hass: HomeAssistant, udp_port: int
+) -> None:
+    """A program that shares UDP 3300 doesn't stop the socket opening."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind(("127.0.0.1", udp_port))
+        transport = await async_get_transport(hass)
+        assert transport.is_open
 
 
 async def test_conflict_with_core_escea(

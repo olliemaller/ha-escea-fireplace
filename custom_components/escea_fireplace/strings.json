@@ -51,7 +51,7 @@
     "error": {
       "cannot_connect": "The fireplace didn't answer. Check the address and that it's turned on at the wall. For a Wi-Fi fire, check that Escea NCAPI Settings is turned on in the Smartheat app.",
       "no_fireplaces": "No new Ethernet fires answered. Enter the IP address (Wi-Fi fires can't be found by searching).",
-      "port_in_use": "Another program on this computer is using UDP port 3300, which fireplaces always reply to. Remove the other Escea integration, then try again.",
+      "port_in_use": "Another program on this computer has UDP port 3300, which fireplaces always reply to, and won't share it. Remove the other Escea integration, then try again.",
       "invalid_auth": "The web page didn't accept that login.",
       "unknown": "Something unexpected went wrong. The logs have the details.",
       "invalid_host": "That isn't an IP address or hostname."
@@ -248,7 +248,7 @@
       "message": "Couldn't save the timer: {error}"
     },
     "port_in_use": {
-      "message": "UDP port 3300 is in use by another program."
+      "message": "UDP port 3300 is held by another program that won't share it."
     },
     "ncapi_failed": {
       "message": "The fireplace didn't accept the change: {error}"
@@ -263,7 +263,7 @@
   "issues": {
     "port_in_use": {
       "title": "Escea Fireplace can't open UDP port 3300",
-      "description": "Escea fireplaces always reply to UDP port 3300, so only one program on this computer can talk to them. Something else already has the port, usually Home Assistant's built-in Escea integration or the old snikch custom component. Remove the other one and restart Home Assistant."
+      "description": "Escea fireplaces always reply to UDP port 3300. Something else on this computer already has the port and won't share it, usually Home Assistant's built-in Escea integration or the old snikch custom component. Remove the other one and restart Home Assistant."
     },
     "conflict": {
       "title": "Two Escea integrations are installed",
