@@ -35,6 +35,8 @@ CONF_WEB_INTERVAL = "web_interval"
 #: Turn the fire off after this many hours of running. 0 is off.
 CONF_MAX_RUN_HOURS = "max_run_hours"
 MAX_RUN_HOURS = 12
+#: Refuse to light the fire from Home Assistant. Off always works.
+CONF_LIGHTING_LOCK = "lighting_lock"
 #: Fired on the event bus when the maximum run time turns the fire off.
 EVENT_AUTO_OFF = f"{DOMAIN}_auto_off"
 

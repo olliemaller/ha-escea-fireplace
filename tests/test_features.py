@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
 from aioescea import EsceaConnectionError
@@ -16,6 +17,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.escea_fireplace.const import (
     CONF_GENERATION,
+    CONF_LIGHTING_LOCK,
     CONF_MAX_RUN_HOURS,
     CONF_SERIAL,
     DOMAIN,
@@ -24,6 +26,8 @@ from custom_components.escea_fireplace.const import (
 )
 from homeassistant.const import CONF_HOST, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 
 from .conftest import G3_HOST, FakeG3
 
@@ -37,14 +41,18 @@ def no_gap() -> None:
         yield
 
 
-async def _setup(hass: HomeAssistant, hours: int = 0) -> MockConfigEntry:
-    entry = MockConfigEntry(
+def _entry(hours: int = 0) -> MockConfigEntry:
+    return MockConfigEntry(
         domain=DOMAIN,
         unique_id="654321",
         title="Escea 654321",
         data={CONF_HOST: G3_HOST, CONF_SERIAL: 654321, CONF_GENERATION: GEN3},
         options={CONF_MAX_RUN_HOURS: hours} if hours else {},
     )
+
+
+async def _setup(hass: HomeAssistant, hours: int = 0) -> MockConfigEntry:
+    entry = _entry(hours)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -96,19 +104,92 @@ async def test_disabled_does_nothing(
     assert fake_g3.posts == []
 
 
-async def test_restart_counts_from_startup(
+async def test_reload_carries_on_counting(
     hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A fire already on at startup gets the full time, never less."""
     fake_g3.state["state"] = "heating"
     entry = await _setup(hass, hours=2)
-    await _wait(hass, freezer, 60)
+    await _wait(hass, freezer, 90)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    await _wait(hass, freezer, 90)  # 2.5 h on, 1.5 h since the restart
+    await _wait(hass, freezer, 28)
     assert fake_g3.posts == []
-    await _wait(hass, freezer, 31)
+    await _wait(hass, freezer, 3)  # 2 h on, 31 minutes since the reload
     assert fake_g3.posts == [OFF]
+
+
+async def test_restart_uses_the_saved_start(
+    hass: HomeAssistant,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Past the limit already: turned off at startup."""
+    fake_g3.state["state"] = "heating"
+    entry = _entry(hours=2)
+    on_since = dt_util.utcnow() - timedelta(hours=3)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "data": {"on_since": on_since.isoformat()},
+    }
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(hass, freezer, 0.1)
+    assert fake_g3.posts == [OFF]
+    await _wait(hass, freezer, 0.1)
+    # Off now, so the count is forgotten.
+    assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["on_since"] is None
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+
+
+async def test_turning_the_limit_off_forgets_the_count(
+    hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
+) -> None:
+    fake_g3.state["state"] = "heating"
+    entry = await _setup(hass, hours=2)
+    await _wait(hass, freezer, 90)
+    for hours in (0, 2):
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_MAX_RUN_HOURS: hours}
+        )
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    await _wait(hass, freezer, 90)
+    assert fake_g3.posts == []
+
+
+@pytest.mark.parametrize("state", ["error", "something_new"])
+async def test_unclear_state_keeps_the_clock(
+    hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory, state: str
+) -> None:
+    """Error and unknown states don't say the fire is off."""
+    fake_g3.state["state"] = "heating"
+    entry = await _setup(hass, hours=2)
+    await _wait(hass, freezer, 90)
+    await _set(hass, entry, fake_g3, state=state)
+    await _set(hass, entry, fake_g3, state="heating")
+    await _wait(hass, freezer, 28)
+    assert fake_g3.posts == []
+    await _set(hass, entry, fake_g3, state=state)
+    await _wait(hass, freezer, 3)
+    assert fake_g3.posts == [OFF]
+
+
+async def test_error_after_off_is_not_reported_as_burning(
+    hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
+) -> None:
+    """A fire stuck in error gets two Offs, then no more and no issue."""
+    fake_g3.state["state"] = "heating"
+    await _setup(hass, hours=1)
+    fake_g3.ignore_off = True
+    fake_g3.state["state"] = "error"
+    await _wait(hass, freezer, 61)
+    for _ in range(6):
+        await _wait(hass, freezer, 2)
+    assert fake_g3.posts == [OFF, OFF]
+    assert not ir.async_get(hass).issues
 
 
 async def test_off_and_on_starts_again(
@@ -166,15 +247,18 @@ async def test_retries_a_failed_turn_off(
 
 
 async def test_options_for_wifi_fire(hass: HomeAssistant, fake_g3: FakeG3) -> None:
-    """Wi-Fi fires have options too, but only the maximum run time."""
+    """Wi-Fi fires have options too, but not the web page's."""
     entry = await _setup(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert list(result["data_schema"].schema) == [CONF_MAX_RUN_HOURS]
+    assert list(result["data_schema"].schema) == [
+        CONF_LIGHTING_LOCK,
+        CONF_MAX_RUN_HOURS,
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_MAX_RUN_HOURS: 4}
     )
     await hass.async_block_till_done()
-    assert entry.options == {CONF_MAX_RUN_HOURS: 4}
+    assert entry.options == {CONF_LIGHTING_LOCK: False, CONF_MAX_RUN_HOURS: 4}
 
 
 # Fault event ----------------------------------------------------------------
