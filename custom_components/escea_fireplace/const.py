@@ -44,6 +44,10 @@ EVENT_AUTO_OFF = f"{DOMAIN}_auto_off"
 #: and app changes showing up quickly without loading the controller.
 UPDATE_INTERVAL = timedelta(seconds=30)
 
+#: An Off not confirmed this long after it could be is no longer checked:
+#: someone may have lit the fire since.
+OFF_CHECK_LIMIT = timedelta(minutes=10)
+
 #: The web page is fragile (one connection at a time, can stop answering
 #: until the fire is power cycled), so it's read every few minutes at most.
 DEFAULT_WEB_INTERVAL_MINUTES = 10

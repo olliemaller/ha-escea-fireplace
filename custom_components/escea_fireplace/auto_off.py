@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from aioescea import FireState
+
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
@@ -31,6 +33,9 @@ from .coordinator import EsceaConfigEntry, async_still_on_issue
 RETRY_AFTER = timedelta(minutes=2)
 #: Failed tries in a row before raising a Repairs issue.
 ISSUE_AFTER_TRIES = 3
+#: A saved start older than this (the longest limit is 12 h) is from before a
+#: long time down, not this run.
+MAX_START_AGE = timedelta(hours=24)
 
 
 @callback
@@ -46,6 +51,8 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
     tries = 0
     #: The last try wasn't answered, so the event is still to be fired.
     unannounced = False
+    #: The last reading was an error or unknown state, neither on nor off.
+    unclear = False
 
     @callback
     def cancel() -> None:
@@ -89,9 +96,15 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
 
     @callback
     def check() -> None:
-        nonlocal unsub, tries, unannounced
+        nonlocal unsub, tries, unannounced, unclear
         # A missed poll keeps the last reading, so it doesn't stop the clock.
         status = coordinator.data.status
+        relit = unclear and getattr(status, "state", None) is FireState.STARTING
+        unclear = not status.is_on and not status.is_off
+        if relit and tries and unsub is None:
+            # Turned off in an error state, and now lit again: a new run.
+            tries = 0
+            coordinator.async_set_on_since(None)
         if status.is_off:
             coordinator.async_set_on_since(None)
             if unannounced:
@@ -110,6 +123,8 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
             # Never in the future, in case the clock was wrong when it started.
             now = dt_util.utcnow()
             on_since = min(coordinator.on_since or now, now)
+            if now - on_since > MAX_START_AGE:
+                on_since = now
             coordinator.async_set_on_since(on_since)
             left = on_since + timedelta(hours=hours) - now
             unsub = async_call_later(hass, max(left, timedelta()), turn_off)

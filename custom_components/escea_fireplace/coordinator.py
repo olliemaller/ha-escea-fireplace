@@ -61,6 +61,7 @@ from .const import (
     GEN3,
     IDENTITY_INTERVAL,
     LOGGER,
+    OFF_CHECK_LIMIT,
     REDISCOVER_AFTER_FAILURES,
     UPDATE_INTERVAL,
     WEB_MAX_BACKOFF,
@@ -125,6 +126,8 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
         #: When the fire was first seen on, for the maximum run time.
         self.on_since: datetime | None = None
         self._store = async_get_store(hass, entry)
+        #: When the fire is, or was, ready for an Off to be checked.
+        self._ready_at = dt_util.utcnow()
         self._ready_unsub: CALLBACK_TYPE | None = None
         self._verify_off = False
         self._off_resent = False
@@ -163,15 +166,16 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
         if ready_at := dt_util.parse_datetime(saved.get("ready_at") or ""):
             # Capped in case the clock was wrong before or is now.
             left = (ready_at - dt_util.utcnow()).total_seconds()
-            self._ready_in = min(max(left, 0), POWER_CHANGE_BUSY_SECONDS)
+            left = min(left, POWER_CHANGE_BUSY_SECONDS)
+            self._ready_in = max(left, 0)
+            self._ready_at = dt_util.utcnow() + timedelta(seconds=left)
 
     def _to_save(self) -> dict[str, Any]:
-        ready_at = dt_util.utcnow() + timedelta(seconds=self._ready_in)
         return {
             "on_since": self.on_since.isoformat() if self.on_since else None,
             "verify_off": self._verify_off,
             "off_resent": self._off_resent,
-            "ready_at": ready_at.isoformat(),
+            "ready_at": self._ready_at.isoformat(),
         }
 
     async def async_save(self) -> None:
@@ -224,11 +228,13 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
         """Start checking that the fire turns off."""
         self._verify_off = True
         self._off_resent = self._off_unsent = False
+        if not self._ready_in:
+            self._ready_at = dt_util.utcnow()
         self._store.async_delay_save(self._to_save)
 
     @callback
     def _stop_watching_off(self) -> None:
-        self._verify_off = False
+        self._verify_off = self._off_unsent = False
         self._store.async_delay_save(self._to_save)
 
     def _off_check_due(self, status: Status | NcapiStatus) -> bool:
@@ -246,6 +252,14 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
     async def _async_verify_off[S: (Status, NcapiStatus)](self, status: S) -> S:
         """After an Off, once the fire is ready: is it really off?"""
         if status.is_off:
+            self._stop_watching_off()
+            return status
+        if dt_util.utcnow() - self._ready_at > OFF_CHECK_LIMIT:
+            LOGGER.warning(
+                "%s doesn't report off, but the last Off is too old to send again;"
+                " check the fire",
+                self.config_entry.title,
+            )
             self._stop_watching_off()
             return status
         if not self._off_resent:
@@ -275,6 +289,8 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
     def _schedule_ready_refresh(self) -> None:
         """Refresh once the fire is ready, to check an Off or send held commands."""
         self.async_shutdown_timers()
+        if self._ready_in:
+            self._ready_at = dt_util.utcnow() + timedelta(seconds=self._ready_in)
 
         @callback
         def _ready(_: datetime) -> None:
@@ -733,17 +749,11 @@ class EsceaCoordinator(EsceaBaseCoordinator):
             )
         if timer.enabled or timer.on_time is not None:
             self._check_unlocked()
-        # The form carries the power switch. While an Off is being checked the
-        # fire may still read on, and the form would light it again.
-        if self._verify_off:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="off_unconfirmed"
-            )
         # Taken before any await, so an Off during the reads below counts.
         off_generation = self.fireplace.off_generation
 
         def check_not_turned_off() -> None:
-            if self._verify_off or self.fireplace.off_generation != off_generation:
+            if self.fireplace.off_generation != off_generation:
                 raise EsceaStateError(
                     "the fire was turned off while the timer was saving, so the"
                     " timer was not saved; try again"
@@ -751,6 +761,12 @@ class EsceaCoordinator(EsceaBaseCoordinator):
 
         await self._async_confirm_identity()
         status = await self._async_command(self.fireplace.async_get_status)
+        # The form carries the power switch. If the fire still reads on while
+        # an Off is being checked, the form would light it again.
+        if self._verify_off and status.is_on:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="off_unconfirmed"
+            )
 
         async def read_power() -> bool:
             return (await self.fireplace.async_get_status()).is_on
@@ -823,7 +839,6 @@ class EsceaG3Coordinator(EsceaBaseCoordinator):
         self.client = EsceaNcapiClient(
             async_get_clientsession(hass), entry.data[CONF_HOST]
         )
-        self._ready_at = dt_util.utcnow()
 
     @property
     def _ready_in(self) -> float:
@@ -864,7 +879,12 @@ class EsceaG3Coordinator(EsceaBaseCoordinator):
         return EsceaData(status=status, busy_remaining=0.0)
 
     def _is_ours(self, status: NcapiStatus) -> bool:
-        """Check the serial number, in case DHCP gave the address to another fire."""
+        """Check the serial number, in case DHCP gave the address to another fire.
+
+        A reply without one says nothing new, so the last answer stands.
+        """
+        if not status.serial:
+            return not self._wrong_fire
         wrong = g3_serial(status.serial) != self.serial
         if wrong and not self._wrong_fire:
             LOGGER.warning(

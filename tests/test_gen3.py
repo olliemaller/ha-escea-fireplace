@@ -458,3 +458,24 @@ async def test_off_while_turning_on_wins(
     ):
         await coordinator.async_turn_on()
     assert fake_g3.posts == [OFF]
+
+
+async def test_reply_without_a_serial_number(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
+) -> None:
+    """It isn't another fire, but it doesn't clear one that was seen either."""
+    coordinator = g3_entry.runtime_data
+    fake_g3.state.update(serial_number="", state="heating")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == HVACMode.HEAT
+    await coordinator.async_turn_off()
+    assert fake_g3.posts == [OFF]
+
+    fake_g3.state["serial_number"] = "111111"
+    await coordinator.async_refresh()
+    fake_g3.state["serial_number"] = ""
+    with pytest.raises(HomeAssistantError) as err:
+        await coordinator.async_turn_on()
+    assert err.value.translation_key == "wrong_fireplace"
+    assert fake_g3.posts == [OFF]

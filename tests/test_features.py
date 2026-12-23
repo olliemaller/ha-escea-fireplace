@@ -192,6 +192,53 @@ async def test_error_after_off_is_not_reported_as_burning(
     assert not ir.async_get(hass).issues
 
 
+@pytest.mark.parametrize(("state", "offs"), [("starting", 2), ("heating", 3)])
+async def test_relit_from_error_after_the_limit(
+    hass: HomeAssistant,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+    state: str,
+    offs: int,
+) -> None:
+    """A fire that starts again gets a full run; one found burning doesn't."""
+    fake_g3.state["state"] = "heating"
+    entry = await _setup(hass, hours=1)
+    fake_g3.ignore_off = True
+    fake_g3.state["state"] = "error"
+    await _wait(hass, freezer, 61)
+    for _ in range(3):
+        await _wait(hass, freezer, 2)
+    assert fake_g3.posts == [OFF, OFF]
+    fake_g3.ignore_off = False
+    await _set(hass, entry, fake_g3, state=state)
+    await _wait(hass, freezer, 3)
+    assert len(fake_g3.posts) == offs
+    await _wait(hass, freezer, 58)
+    assert fake_g3.posts == [OFF] * 3
+
+
+async def test_old_saved_start_is_ignored(
+    hass: HomeAssistant,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Home Assistant was down for days: the fire has been off and on since."""
+    fake_g3.state["state"] = "heating"
+    entry = _entry(hours=2)
+    on_since = dt_util.utcnow() - timedelta(hours=25)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "data": {"on_since": on_since.isoformat()},
+    }
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(hass, freezer, 119)
+    assert fake_g3.posts == []
+    await _wait(hass, freezer, 2)
+    assert fake_g3.posts == [OFF]
+
+
 async def test_off_and_on_starts_again(
     hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
 ) -> None:

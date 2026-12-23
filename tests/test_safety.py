@@ -643,22 +643,77 @@ async def test_off_check_survives_a_reload(
     assert not fake_fire.state.is_on
 
 
+@pytest.mark.parametrize("minutes", [1, 11])
 async def test_off_check_survives_a_restart(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     fake_fire: FakeFire,
     fake_web: FakeWeb,
     hass_storage: dict[str, Any],
+    minutes: int,
 ) -> None:
+    """The check carries on, unless the Off is so old that the fire may have
+    been lit since."""
     fake_fire.state.is_on = True
+    ready_at = dt_util.utcnow() - timedelta(minutes=minutes)
     hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
         "version": 1,
-        "data": {"verify_off": True, "ready_at": "2020-01-01T00:00:00+00:00"},
+        "data": {"verify_off": True, "ready_at": ready_at.isoformat()},
     }
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert not fake_fire.state.is_on
+    assert fake_fire.state.is_on is (minutes > 10)
+
+
+@pytest.mark.usefixtures("not_found")
+@pytest.mark.parametrize("reload", [False, True])
+async def test_old_off_check_is_dropped_after_an_outage(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+    reload: bool,
+) -> None:
+    """Nothing answers for a while after an Off, and the fire is lit since."""
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    await loaded.runtime_data.async_turn_off()
+    fake_fire.received.clear()
+    with patch.object(
+        loaded.runtime_data.fireplace,
+        "async_get_status",
+        side_effect=EsceaConnectionError("x"),
+    ):
+        await _ready(hass, loaded, freezer)
+        freezer.tick(timedelta(minutes=11))
+        if reload:
+            # Saving on unload doesn't make the check look recent.
+            assert await hass.config_entries.async_unload(loaded.entry_id)
+    fake_fire.state.is_on = True  # lit with the remote
+    if reload:
+        assert await hass.config_entries.async_setup(loaded.entry_id)
+    await _refresh(hass, loaded)
+    await _ready(hass, loaded, freezer)
+    assert fake_fire.state.is_on
+    assert Command.POWER_OFF not in fake_fire.received
+
+
+async def test_turning_on_forgets_an_unsent_off(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_fire: FakeFire
+) -> None:
+    coordinator = loaded.runtime_data
+    with (
+        patch.object(
+            coordinator.fireplace,
+            "async_turn_off",
+            side_effect=EsceaConnectionError("x"),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    await coordinator.async_turn_on()
+    assert not coordinator._off_unsent
 
 
 async def test_off_is_saved_straight_away(
@@ -773,4 +828,65 @@ async def test_off_as_the_timer_form_goes_stops_it(
         await coordinator.async_set_timer(Timer(1, None, None, False))
     await asyncio.gather(*offs)
     assert fake_web.saves == []
+    assert not fake_fire.state.is_on
+
+
+async def test_timer_can_be_turned_off_straight_after_off(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_fire: FakeFire, fake_web: FakeWeb
+) -> None:
+    """Otherwise the timer stays on and lights the fire later."""
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    coordinator = loaded.runtime_data
+    await coordinator.async_turn_off()
+    assert coordinator._verify_off  # still being checked
+    await coordinator.async_set_timer(Timer(1, None, None, False))
+    form = dict(fake_web.saves[0])
+    assert form["TIMER1_SW"] == "Off"
+    assert form["ON_OFF_SWITCH"] == "Off"
+
+
+# Off doesn't wait for other commands -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "busy", "off"),
+    [
+        (
+            "async_set_temperature",
+            ("climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 22}),
+            ("climate", "turn_off", {"entity_id": CLIMATE}),
+        ),
+        (
+            "async_set_timer",
+            ("switch", "turn_off", {"entity_id": TIMER1}),
+            ("switch", "turn_off", {"entity_id": f"switch.escea_{SERIAL}_power"}),
+        ),
+    ],
+)
+async def test_off_doesnt_wait_for_another_command(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    method: str,
+    busy: tuple[str, str, dict[str, Any]],
+    off: tuple[str, str, dict[str, Any]],
+) -> None:
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    started, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow(_: object) -> None:
+        started.set()
+        await answer.wait()
+
+    with patch.object(loaded.runtime_data, method, slow):
+        other = asyncio.create_task(hass.services.async_call(*busy, blocking=True))
+        await started.wait()
+        try:
+            async with asyncio.timeout(3):
+                await hass.services.async_call(*off, blocking=True)
+        finally:
+            answer.set()
+            await other
     assert not fake_fire.state.is_on

@@ -27,7 +27,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import EsceaAnyCoordinator, EsceaConfigEntry
 from .entity import EsceaEntity
 
-PARALLEL_UPDATES = 1
+# aioescea sends one request at a time, Off first. A limit here would make Off wait.
+PARALLEL_UPDATES = 0
 
 PRESETS = [mode.value for mode in FireMode]
 
