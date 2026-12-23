@@ -25,6 +25,7 @@ from aioescea import (
     EsceaStateError,
     EsceaWebClient,
     FireMode,
+    FireState,
     HomePage,
     NcapiStatus,
     Status,
@@ -983,7 +984,7 @@ class EsceaG3Coordinator(EsceaBaseCoordinator):
         """Light the fire. A toggle turns it off instead, unless it says it's off."""
         off_generation = self.client.off_generation
         status = await self._async_read_before_lighting()
-        if toggle and not status.is_off:
+        if toggle and status.state not in (FireState.OFF, FireState.COOL_DOWN):
             await self.async_turn_off()
             return
         await self._async_set(on=True)

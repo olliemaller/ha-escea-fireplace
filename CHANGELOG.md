@@ -29,7 +29,7 @@ Safety release. Needs the next aioescea release.
 - Wi-Fi fires: a fire that doesn't give its serial number isn't lit (On, Boost and Flame effect give an error), because it could be another fire. Turning off still works.
 - Turning off a fire that hasn't been read as off in the last 35 seconds counts as a real shutdown, because someone may have lit it since: Ethernet fires then can't be turned on for about 66 seconds.
 - Wi-Fi fires: an impossible temperature from the fire shows as unknown. Before, it made the whole reading fail, so after a restart of Home Assistant neither turning off nor the maximum run time worked until the fire sent a good one.
-- Wi-Fi fires: in an error or unknown state the thermostat and the power switch show unknown instead of off, because the fire may still be burning. Automations that wait for `off` no longer take an error for it. Turning off works as before, and toggling the power switch or the thermostat in that state turns the fire off instead of lighting it. A toggle goes by what the fire says at that moment, not by the last poll.
+- Wi-Fi fires: in an error or unknown state the thermostat and the power switch show unknown instead of off, because the fire may still be burning. Automations that wait for `off` no longer take an error for it. Turning off works as before, and toggling the power switch or the thermostat in that state turns the fire off instead of lighting it. Before a toggle lights the fire it reads the fire's state again, and a fire that is still shutting down gets Off once more, so a second tap doesn't light it.
 
 **Fixes**
 

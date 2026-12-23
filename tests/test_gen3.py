@@ -244,6 +244,7 @@ async def test_toggle_in_an_unclear_state_turns_off(
         ("error", "false"),
         ("something_new", "false"),
         ("heating", "false"),  # lit with the remote
+        ("shutting_down", "false"),  # a second tap to make sure it goes out
         ("off", "true"),
         ("cool_down", "true"),
     ],
