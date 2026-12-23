@@ -237,6 +237,43 @@ async def test_toggle_in_an_unclear_state_turns_off(
     assert all(post == {"on": "false"} for post in fake_g3.posts)
 
 
+@pytest.mark.parametrize("entity_id", [CLIMATE, "switch.escea_654321_power"])
+@pytest.mark.parametrize(
+    ("fire_state", "sent"),
+    [
+        ("error", "false"),
+        ("something_new", "false"),
+        ("heating", "false"),  # lit with the remote
+        ("off", "true"),
+        ("cool_down", "true"),
+    ],
+)
+async def test_toggle_goes_by_the_fire_not_the_last_poll(
+    hass: HomeAssistant,
+    fake_g3: FakeG3,
+    g3_entry: MockConfigEntry,
+    entity_id: str,
+    fire_state: str,
+    sent: str,
+) -> None:
+    assert hass.states.get(entity_id).state == STATE_OFF
+    fake_g3.state["state"] = fire_state
+    await hass.services.async_call(
+        entity_id.split(".")[0], "toggle", {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+    assert fake_g3.posts == [{"on": sent}]
+
+
+async def test_on_in_an_error_state_still_lights(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry
+) -> None:
+    fake_g3.state["state"] = "error"
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts == [{"on": "true"}]
+
+
 async def test_stale_room_temperature(
     hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
 ) -> None:

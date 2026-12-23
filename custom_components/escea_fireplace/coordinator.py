@@ -708,8 +708,8 @@ class EsceaCoordinator(EsceaBaseCoordinator):
             await self._async_confirm_identity()
         await self._async_command(action)
 
-    async def async_turn_on(self) -> None:
-        """Light the fire."""
+    async def async_turn_on(self, *, toggle: bool = False) -> None:
+        """Light the fire. A toggle is no different: it's either on or off."""
         off_generation = self.fireplace.off_generation
         try:
             await self._async_light(self.fireplace.async_turn_on)
@@ -979,10 +979,13 @@ class EsceaG3Coordinator(EsceaBaseCoordinator):
             )
         return status
 
-    async def async_turn_on(self) -> None:
-        """Light the fire."""
+    async def async_turn_on(self, *, toggle: bool = False) -> None:
+        """Light the fire. A toggle turns it off instead, unless it says it's off."""
         off_generation = self.client.off_generation
-        await self._async_read_before_lighting()
+        status = await self._async_read_before_lighting()
+        if toggle and not status.is_off:
+            await self.async_turn_off()
+            return
         await self._async_set(on=True)
         if self.client.off_generation == off_generation:
             self._stop_watching_off()

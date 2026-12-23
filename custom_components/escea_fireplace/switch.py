@@ -56,7 +56,7 @@ class EsceaPowerSwitch(EsceaEntity, SwitchEntity):
     async def async_toggle(self, **kwargs: Any) -> None:
         """Light the fire only if it says it is off: in an error it may be burning."""
         if self.is_on is False:
-            await self.async_turn_on(**kwargs)
+            await self.coordinator.async_turn_on(toggle=True)
         else:
             await self.async_turn_off(**kwargs)
 

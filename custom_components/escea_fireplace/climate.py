@@ -167,6 +167,13 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
         """Turn the fire off."""
         await self.coordinator.async_turn_off()
 
+    async def async_toggle(self) -> None:
+        """Light the fire only if it says it is off: in an error it may be burning."""
+        if self.hvac_mode is HVACMode.OFF:
+            await self.coordinator.async_turn_on(toggle=True)
+        else:
+            await self.coordinator.async_turn_off()
+
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target, turning on or off first if a mode was given."""
         if (mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
