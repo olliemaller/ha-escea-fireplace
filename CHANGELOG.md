@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+Safety release. Needs the next aioescea release.
+
+**Added**
+
+- Lighting lock (all fires): an option, off by default, that stops Home Assistant from lighting the fire. Turning on, Boost, Flame effect, turning a timer on and changing when a timer lights the fire are refused, from scenes, automations, voice assistants and HomeKit too. Turning off always works.
+
+**Gas safety**
+
+- A command that can light the fire is no longer resent when the fire's reply is lost, because someone may have turned the fire off with the remote meanwhile. The fire's state is read instead; if it reads off, it's left off and you get an error.
+- An Off that fails is tried again as soon as the fire answers, and raises the Repairs issue if the fire is still burning after that. Before, you only got the error.
+- Wi-Fi fires: Off goes ahead of anything queued, is retried if the fire doesn't answer, and is checked afterwards like on Ethernet fires, with the same Repairs issue.
+- Wi-Fi fires: the serial number is checked on every read, so if DHCP gives the address to another fire, the entities go unavailable and commands are refused.
+- Before anything that can light an Ethernet fire is sent, or a timer saved, its serial number is checked, not only every 10 minutes.
+- Timers can't be saved while an Off is still being checked (about a minute), because the timer form also carries the power switch. An Off is also checked for right as the form is sent.
+- Maximum run time: an error or unknown state on a Wi-Fi fire no longer stops the count. The start time is saved, so a reload or restart carries on counting instead of starting again. A fire past its limit when Home Assistant starts is turned off then, even if someone relit it while Home Assistant was down.
+- The check after an Off, and the lighting window, survive a reload or restart.
+- Turning off a fire that hasn't been read as off in the last 5 seconds counts as a real shutdown, because someone may have lit it since: Ethernet fires then can't be turned on for about 66 seconds.
+
 ## 0.5.0
 
 Released 14 December 2026. Needs aioescea 0.3.0.
