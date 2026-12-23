@@ -239,6 +239,30 @@ async def test_old_saved_start_is_ignored(
     assert fake_g3.posts == [OFF]
 
 
+async def test_reached_limit_isnt_forgotten_after_a_day(
+    hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
+) -> None:
+    """The fire ignored every Off for over 24 h: a reload isn't a new run."""
+    fake_g3.state["state"] = "heating"
+    fake_g3.ignore_off = True
+    entry = await _setup(hass, hours=12)
+    await _wait(hass, freezer, 12 * 60 + 1)
+    assert OFF in fake_g3.posts
+    await _wait(hass, freezer, 13 * 60)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    fake_g3.posts.clear()
+    fake_g3.ignore_off = False
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(hass, freezer, 0.1)
+    assert fake_g3.posts == [OFF]
+
+    # Seen off, so the next run counts from the start.
+    assert not entry.runtime_data.limit_reached
+    await _set(hass, entry, fake_g3, state="heating")
+    await _wait(hass, freezer, 11 * 60)
+    assert fake_g3.posts == [OFF]
+
+
 async def test_off_and_on_starts_again(
     hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory
 ) -> None:

@@ -479,3 +479,69 @@ async def test_reply_without_a_serial_number(
         await coordinator.async_turn_on()
     assert err.value.translation_key == "wrong_fireplace"
     assert fake_g3.posts == [OFF]
+
+
+@pytest.mark.parametrize("serial", ["", None])
+async def test_not_lit_without_a_serial_number(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3, serial: str | None
+) -> None:
+    """It could be another fire. Reads and Off still work."""
+    coordinator = g3_entry.runtime_data
+    fake_g3.state.update(serial_number=serial, state="heating")
+    for command in (
+        coordinator.async_turn_on(),
+        coordinator.async_set_mode(FireMode.BOOST),
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await command
+        assert err.value.translation_key == "no_serial"
+    assert fake_g3.posts == []
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == HVACMode.HEAT
+    await coordinator.async_turn_off()
+    assert fake_g3.posts == [OFF]
+
+
+async def test_failed_off_in_error_is_sent_again_soon(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An error state may mean it's burning."""
+    fake_g3.state["state"] = "error"
+    coordinator = g3_entry.runtime_data
+    with (
+        patch.object(
+            coordinator.client, "async_set", side_effect=EsceaConnectionError("x")
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    await _wait(hass, freezer, 3)
+    assert fake_g3.posts == [OFF]
+
+
+async def test_old_off_check_is_raised_after_an_outage(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    fake_g3.state["state"] = "heating"
+    coordinator = g3_entry.runtime_data
+    fake_g3.ignore_off = True
+    with patch.object(
+        coordinator.client, "async_get_status", side_effect=EsceaConnectionError("x")
+    ):
+        await coordinator.async_turn_off()
+        await _wait(hass, freezer, 11 * 60)
+    await coordinator.async_refresh()
+    assert fake_g3.posts == [OFF]
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    assert issue is not None
+    assert issue.translation_key == "off_never_confirmed"
+    fake_g3.state["state"] = "off"
+    await coordinator.async_refresh()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None

@@ -243,6 +243,159 @@ async def test_ignored_off_is_resent_then_raised(
     assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
 
 
+async def _pass(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    """Let time pass in small steps, as the 30 s polls and timers see it."""
+    for _ in range(round(seconds / 2)):
+        freezer.tick(timedelta(seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.parametrize("reads_off_for", [0, 10, 60])
+async def test_off_just_after_the_remote_lit_the_fire(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+    reads_off_for: int,
+) -> None:
+    """The last poll read off, but the fire is lighting: it answers Off, ignores
+    it for 66 s, and may still read off for a moment."""
+    await _refresh(hass, loaded)
+    lit_at = dt_util.utcnow()
+    handle = fake_fire._handle
+    offs: list[float] = []
+
+    def lighting(command: Command, data: bytes) -> bytes:
+        since = (dt_util.utcnow() - lit_at).total_seconds()
+        if command is Command.POWER_OFF:
+            offs.append(since)
+        ignored = command is Command.POWER_OFF and since < 66
+        if not any(off >= 66 for off in offs):
+            fake_fire.state.is_on = since >= reads_off_for
+        reply = handle(command, data)
+        if ignored:
+            fake_fire.state.is_on = True
+        return reply
+
+    with patch.object(fake_fire, "_handle", lighting):
+        freezer.tick(timedelta(seconds=4))  # not polled since
+        await loaded.runtime_data.async_turn_off()
+        assert loaded.runtime_data.fireplace.busy_remaining == 0
+        await _pass(hass, freezer, 60)
+        assert len(offs) == 1  # nothing wasted while it's ignored
+        await _pass(hass, freezer, 80)
+    assert len(offs) == 2
+    assert not fake_fire.state.is_on
+    assert not loaded.runtime_data._verify_off
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
+
+
+async def test_on_is_allowed_straight_after_off_to_an_off_fire(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Checking the Off for longer doesn't block On, even over a reload, and
+    an On that a person asks for ends the check."""
+    await _refresh(hass, loaded)
+    await loaded.runtime_data.async_turn_off()
+    assert loaded.runtime_data._verify_off
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert loaded.runtime_data._verify_off
+    await loaded.runtime_data.async_turn_on()
+    await _pass(hass, freezer, 140)
+    assert fake_fire.state.is_on
+    assert fake_fire.received.count(Command.POWER_OFF) == 1
+
+
+async def test_failed_off_keeps_its_resend(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The try straight after a failed Off lands while the fire is lighting,
+    so one more is sent once it's ready."""
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    coordinator = loaded.runtime_data
+    with (
+        patch.object(
+            coordinator.fireplace,
+            "async_turn_off",
+            side_effect=EsceaConnectionError("x"),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    handle = fake_fire._handle
+
+    def ignore_first(command: Command, data: bytes) -> bytes:
+        reply = handle(command, data)
+        if fake_fire.received.count(Command.POWER_OFF) == 1:
+            fake_fire.state.is_on = True
+        return reply
+
+    with patch.object(fake_fire, "_handle", ignore_first):
+        await _pass(hass, freezer, 4)
+        assert fake_fire.received.count(Command.POWER_OFF) == 1
+        await _pass(hass, freezer, 80)
+    assert fake_fire.received.count(Command.POWER_OFF) == 2
+    assert not fake_fire.state.is_on
+
+
+async def test_off_pressed_during_the_resend_gets_its_own_resend(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    coordinator = loaded.runtime_data
+    await coordinator.async_turn_on()
+    await coordinator.async_turn_off()
+    fake_fire.state.is_on = True  # ignored
+    real_off = coordinator.fireplace.async_turn_off
+
+    async def pressed_again() -> None:
+        await real_off()
+        coordinator._watch_off()
+
+    with patch.object(coordinator.fireplace, "async_turn_off", pressed_again):
+        await _ready(hass, loaded, freezer)
+    assert fake_fire.received.count(Command.POWER_OFF) == 2
+    assert coordinator._verify_off
+    assert not coordinator._off_resent
+
+
+async def test_failed_off_isnt_forgotten_if_the_fire_reads_off_at_first(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _refresh(hass, loaded)
+    coordinator = loaded.runtime_data
+    with (
+        patch.object(
+            coordinator.fireplace,
+            "async_turn_off",
+            side_effect=EsceaConnectionError("x"),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    await _pass(hass, freezer, 10)
+    assert Command.POWER_OFF not in fake_fire.received
+    fake_fire.state.is_on = True  # it was lighting
+    await _pass(hass, freezer, 32)
+    assert not fake_fire.state.is_on
+
+
 async def test_held_mode_dropped_when_off_ignored(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -664,6 +817,15 @@ async def test_off_check_survives_a_restart(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert fake_fire.state.is_on is (minutes > 10)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    if minutes < 10:
+        assert issue is None
+        return
+    assert issue is not None
+    assert issue.translation_key == "off_never_confirmed"
+    fake_fire.state.is_on = False
+    await _refresh(hass, entry)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
 
 
 @pytest.mark.usefixtures("not_found")
@@ -697,6 +859,9 @@ async def test_old_off_check_is_dropped_after_an_outage(
     await _ready(hass, loaded, freezer)
     assert fake_fire.state.is_on
     assert Command.POWER_OFF not in fake_fire.received
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    assert issue is not None
+    assert issue.translation_key == "off_never_confirmed"
 
 
 async def test_turning_on_forgets_an_unsent_off(
@@ -890,3 +1055,38 @@ async def test_off_doesnt_wait_for_another_command(
             answer.set()
             await other
     assert not fake_fire.state.is_on
+
+
+async def test_mode_select_doesnt_queue_commands(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_fire: FakeFire
+) -> None:
+    """PARALLEL_UPDATES = 0: a slow mode change doesn't hold up the next one."""
+    fake_fire.state.is_on = True
+    await _refresh(hass, loaded)
+    started, answer = asyncio.Event(), asyncio.Event()
+    seen: list[FireMode] = []
+
+    async def slow_boost(mode: FireMode) -> None:
+        seen.append(mode)
+        if mode is FireMode.BOOST:
+            started.set()
+            await answer.wait()
+
+    def select(option: str) -> Any:
+        return hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": f"select.escea_{SERIAL}_mode", "option": option},
+            blocking=True,
+        )
+
+    with patch.object(loaded.runtime_data, "async_set_mode", slow_boost):
+        boost = asyncio.create_task(select("boost"))
+        await started.wait()
+        try:
+            async with asyncio.timeout(3):
+                await select("normal")
+        finally:
+            answer.set()
+            await boost
+    assert seen == [FireMode.BOOST, FireMode.NORMAL]

@@ -269,6 +269,9 @@
     },
     "wrong_fireplace": {
       "message": "A different fireplace answers at {host}. Commands are refused until this one is found again."
+    },
+    "no_serial": {
+      "message": "The fireplace at {host} didn't give its serial number, so Home Assistant can't tell that it's the right one and didn't light it. Turning it off still works."
     }
   },
   "issues": {
@@ -287,6 +290,10 @@
     "still_on": {
       "title": "{name} is still on after being turned off",
       "description": "Home Assistant sent Off twice, and the fireplace still reports that it's burning. Check the fireplace now and turn it off with its remote or at the wall if needed.\n\nThis goes away once the fireplace reports off."
+    },
+    "off_never_confirmed": {
+      "title": "An earlier Off was never confirmed and {name} is on",
+      "description": "Home Assistant couldn't check that an earlier Off worked, and the fireplace now reports that it's burning. Someone may have lit it since, so Off wasn't sent again. Check the fireplace, and turn it off if it shouldn't be on.\n\nThis goes away once the fireplace reports off."
     }
   }
 }

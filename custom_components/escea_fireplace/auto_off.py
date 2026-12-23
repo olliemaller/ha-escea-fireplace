@@ -34,7 +34,7 @@ RETRY_AFTER = timedelta(minutes=2)
 #: Failed tries in a row before raising a Repairs issue.
 ISSUE_AFTER_TRIES = 3
 #: A saved start older than this (the longest limit is 12 h) is from before a
-#: long time down, not this run.
+#: long time down, not this run, unless the limit had been reached.
 MAX_START_AGE = timedelta(hours=24)
 
 
@@ -73,6 +73,7 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
         unsub = None
         unannounced = False
         tries += 1
+        coordinator.async_set_limit_reached()
         if tries >= ISSUE_AFTER_TRIES:
             async_still_on_issue(hass, entry, still_on=True)
         LOGGER.warning(
@@ -123,7 +124,7 @@ def async_setup_auto_off(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
             # Never in the future, in case the clock was wrong when it started.
             now = dt_util.utcnow()
             on_since = min(coordinator.on_since or now, now)
-            if now - on_since > MAX_START_AGE:
+            if now - on_since > MAX_START_AGE and not coordinator.limit_reached:
                 on_since = now
             coordinator.async_set_on_since(on_since)
             left = on_since + timedelta(hours=hours) - now
