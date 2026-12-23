@@ -488,7 +488,9 @@ class EsceaCoordinator(EsceaBaseCoordinator):
             await self._async_send_pending()
             status = self.fireplace.last_status or status
 
-        if self.web_enabled and dt_util.utcnow() >= self._web_next:
+        if not self.web_enabled:
+            self._check_clock(None)  # its issue would stay: nothing reads the clock
+        elif dt_util.utcnow() >= self._web_next:
             if self.data is None:
                 # First refresh: read it now so the web entities start filled.
                 await self._async_update_web()

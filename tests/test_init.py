@@ -334,6 +334,10 @@ async def test_clock_drift_issue(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, f"clock_drift_{SERIAL}")
     assert issue is not None
     assert issue.translation_placeholders["minutes"] == "12"
+    # With the web page off, nothing would ever see the clock put right.
+    hass.config_entries.async_update_entry(entry, options={CONF_WEB_ENABLED: False})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"clock_drift_{SERIAL}") is None
 
 
 def test_clock_drift_maths() -> None:

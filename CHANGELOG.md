@@ -29,6 +29,10 @@ Safety release. Needs the next aioescea release.
 - Wi-Fi fires: a fire that doesn't give its serial number isn't lit (On, Boost and Flame effect give an error), because it could be another fire. Turning off still works.
 - Turning off a fire that hasn't been read as off in the last 35 seconds counts as a real shutdown, because someone may have lit it since: Ethernet fires then can't be turned on for about 66 seconds.
 
+**Fixes**
+
+- Turning off reading the web page clears the Repairs issue about the fire's clock, which could no longer notice the clock being put right.
+
 ## 0.5.0
 
 Released 14 December 2026. Needs aioescea 0.3.0.
