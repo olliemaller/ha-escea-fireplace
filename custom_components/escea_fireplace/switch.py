@@ -53,6 +53,13 @@ class EsceaPowerSwitch(EsceaEntity, SwitchEntity):
         """Turn the fire off."""
         await self.coordinator.async_turn_off()
 
+    async def async_toggle(self, **kwargs: Any) -> None:
+        """Light the fire only if it says it is off: in an error it may be burning."""
+        if self.is_on is False:
+            await self.async_turn_on(**kwargs)
+        else:
+            await self.async_turn_off(**kwargs)
+
 
 class EsceaTimerSwitch(EsceaWebEntity, SwitchEntity):
     """Turns one of the fire's built-in daily timers on or off."""

@@ -221,6 +221,22 @@ async def test_unclear_state_is_not_shown_as_off(
     assert fake_g3.posts[-1] == {"on": "false"}
 
 
+@pytest.mark.parametrize("entity_id", [CLIMATE, "switch.escea_654321_power"])
+async def test_toggle_in_an_unclear_state_turns_off(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry, entity_id: str
+) -> None:
+    """A toggle never lights a fire that may already be burning."""
+    fake_g3.state["state"] = "error"
+    await g3_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    fake_g3.posts.clear()
+    await hass.services.async_call(
+        entity_id.split(".")[0], "toggle", {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+    assert fake_g3.posts
+    assert all(post == {"on": "false"} for post in fake_g3.posts)
+
+
 async def test_stale_room_temperature(
     hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
 ) -> None:
