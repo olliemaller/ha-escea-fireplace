@@ -14,6 +14,7 @@ from .coordinator import (
     EsceaConfigEntry,
     EsceaCoordinator,
     EsceaG3Coordinator,
+    async_clear_issues,
     async_get_store,
 )
 from .transport import async_close_transport_if_unused
@@ -75,7 +76,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> bo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
-    """Delete the fire's saved state."""
+    """Delete the fire's saved state and Repairs issues."""
+    async_clear_issues(hass, entry)
     await async_get_store(hass, entry).async_remove()
 
 

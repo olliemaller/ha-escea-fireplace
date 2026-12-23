@@ -108,7 +108,9 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
 
     An Off is checked once the fire is ready, even if sending it failed: if
     the fire doesn't report off, Off is sent once more, and if it's still
-    burning after that, a Repairs issue says so. The check, and when the fire
+    burning after that, a Repairs issue says so. An Off that hasn't got
+    through is tried until it does, up to OFF_CHECK_LIMIT, with the Repairs
+    issue raised from the second failure. The check, and when the fire
     came on, are saved, so a reload or restart doesn't lose them.
     """
 
@@ -174,6 +176,7 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
         self.limit_reached = saved.get("limit_reached", False)
         self._verify_off = saved.get("verify_off", False)
         self._off_resent = saved.get("off_resent", False)
+        self._off_unsent = saved.get("off_unsent", False)
         self._set_ready_in(_seconds_left(saved.get("ready_at")))
 
     def _to_save(self) -> dict[str, Any]:
@@ -182,6 +185,7 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
             "limit_reached": self.limit_reached,
             "verify_off": self._verify_off,
             "off_resent": self._off_resent,
+            "off_unsent": self._off_unsent,
             "ready_at": self._ready_at.isoformat(),
         }
 
@@ -288,31 +292,40 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
                 "%s doesn't report off after Off; sending Off again",
                 self.config_entry.title,
             )
+            # The resend is for an Off that got through, which the fire can ignore.
             never_sent = self._off_unsent
-            self._off_resent = self._off_unsent = True
+            self._off_resent = not never_sent
+            self._off_unsent = self._off_sending = True
             try:
                 await self._async_send_off()
                 self._off_unsent = False
-                if never_sent:
-                    # The first to get through can be ignored: keep the resend.
-                    self._off_resent = False
                 status = await self._async_read_status()  # type: ignore[assignment]
             except (EsceaError, HomeAssistantError) as err:
                 LOGGER.warning("Couldn't send Off again: %s", err)
+            finally:
+                self._off_sending = False
+            retry_in = 0.0
+            if never_sent and self._off_unsent:
+                retry_in = UPDATE_INTERVAL.total_seconds()
+                if status.is_on:
+                    async_still_on_issue(self.hass, self.config_entry, still_on=True)
             self._store.async_delay_save(self._to_save)
-            self._schedule_ready_refresh()
+            self._schedule_ready_refresh(retry_in)
             return status
         self._stop_watching_off()
         # A Wi-Fi fire in an error or unknown state doesn't say it's burning.
         if status.is_on:
             LOGGER.error(
-                "%s is still on after Off was sent twice", self.config_entry.title
+                "%s is still on after more than one Off", self.config_entry.title
             )
             async_still_on_issue(self.hass, self.config_entry, still_on=True)
         return status
 
-    def _schedule_ready_refresh(self) -> None:
-        """Refresh once the fire is ready, to check an Off or send held commands."""
+    def _schedule_ready_refresh(self, retry_in: float = 0) -> None:
+        """Refresh once the fire is ready, to check an Off or send held commands.
+
+        An Off that wasn't sent doesn't wait for that, only ``retry_in``.
+        """
         self.async_shutdown_timers()
 
         @callback
@@ -320,7 +333,7 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
             self._ready_unsub = None
             self.hass.async_create_task(self.async_refresh())
 
-        wait = 0 if self._off_unsent else self._ready_in
+        wait = retry_in if self._off_unsent else self._ready_in
         self._ready_unsub = async_call_later(self.hass, wait + 2, _ready)
 
     @callback
@@ -1033,6 +1046,13 @@ def async_still_on_issue(
     )
 
 
+@callback
+def async_clear_issues(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
+    """Clear this fire's Repairs issues."""
+    async_still_on_issue(hass, entry, still_on=False)
+    ir.async_delete_issue(hass, DOMAIN, f"clock_drift_{entry.data[CONF_SERIAL]}")
+
+
 def _seconds_left(saved: str | None) -> float:
     """Return the seconds until a saved time, negative if it has passed.
 
@@ -1063,6 +1083,7 @@ __all__ = [
     "EsceaCoordinator",
     "EsceaData",
     "EsceaG3Coordinator",
+    "async_clear_issues",
     "async_get_store",
     "async_still_on_issue",
     "clock_drift_minutes",

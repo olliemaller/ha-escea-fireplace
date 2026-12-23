@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Generator
 import contextlib
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -12,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 from aioescea import (
     EsceaConnectionError,
     EsceaProtocolError,
+    EsceaTransport,
     EsceaWebClient,
     FireMode,
     Timer,
@@ -761,6 +763,168 @@ async def test_off_that_keeps_failing_is_raised(
             async_fire_time_changed(hass)
             await hass.async_block_till_done(wait_background_tasks=True)
     assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+
+
+@dataclass
+class OffLine:
+    """While blocked, Off gets no answer. Everything else does."""
+
+    blocked: bool = True
+    tries: int = 0
+
+
+@pytest.fixture
+def off_line() -> Generator[OffLine]:
+    line = OffLine()
+    real = EsceaTransport.request
+
+    async def request(
+        self: EsceaTransport, host: str, command: Command, *args: Any, **kwargs: Any
+    ) -> bytes:
+        if command is Command.POWER_OFF and line.blocked:
+            line.tries += 1
+            raise EsceaConnectionError("no answer")
+        return await real(self, host, command, *args, **kwargs)
+
+    with patch.object(EsceaTransport, "request", request):
+        yield line
+
+
+async def _press_off_unanswered(
+    hass: HomeAssistant, entry: MockConfigEntry, fake_fire: FakeFire
+) -> None:
+    fake_fire.state.is_on = True
+    await _refresh(hass, entry)
+    with pytest.raises(HomeAssistantError):
+        await entry.runtime_data.async_turn_off()
+
+
+@pytest.mark.parametrize("reload", [False, True])
+async def test_off_is_tried_until_it_gets_through(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    off_line: OffLine,
+    freezer: FrozenDateTimeFactory,
+    reload: bool,
+) -> None:
+    """The repair shows straight away, but Off is still tried; once it gets
+    through and is ignored, it's sent once more."""
+    await _press_off_unanswered(hass, loaded, fake_fire)
+    await _pass(hass, freezer, 4)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    assert issue is not None
+    assert issue.translation_key == "still_on"
+    if reload:
+        assert await hass.config_entries.async_reload(loaded.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    await _pass(hass, freezer, 240)
+    assert loaded.runtime_data._verify_off
+    assert off_line.tries >= 8
+
+    off_line.blocked = False
+    handle = fake_fire._handle
+
+    def still_burning(command: Command, data: bytes) -> bytes:
+        reply = handle(command, data)
+        fake_fire.state.is_on = True
+        return reply
+
+    with patch.object(fake_fire, "_handle", still_burning):
+        await _pass(hass, freezer, 240)
+    assert fake_fire.received.count(Command.POWER_OFF) == 2
+    assert not loaded.runtime_data._verify_off
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+
+
+async def test_off_that_never_gets_through_stops_at_the_limit(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    off_line: OffLine,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _press_off_unanswered(hass, loaded, fake_fire)
+    await _pass(hass, freezer, 9 * 60)
+    assert loaded.runtime_data._verify_off
+    await _pass(hass, freezer, 3 * 60)
+    assert not loaded.runtime_data._verify_off
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    assert issue is not None
+    assert issue.translation_key == "off_never_confirmed"
+    off_line.blocked = False
+    await _pass(hass, freezer, 60)
+    assert Command.POWER_OFF not in fake_fire.received
+
+
+@pytest.mark.parametrize("ended_by", ["on", "off_reading"])
+async def test_on_or_an_off_reading_ends_the_tries(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    off_line: OffLine,
+    freezer: FrozenDateTimeFactory,
+    ended_by: str,
+) -> None:
+    await _press_off_unanswered(hass, loaded, fake_fire)
+    await _pass(hass, freezer, 70)
+    assert loaded.runtime_data._verify_off
+    if ended_by == "on":
+        await loaded.runtime_data.async_turn_on()
+    else:
+        fake_fire.state.is_on = False  # with the remote
+        await _refresh(hass, loaded)
+        fake_fire.state.is_on = True  # and lit again
+    assert not loaded.runtime_data._verify_off
+    off_line.blocked = False
+    await _pass(hass, freezer, 120)
+    assert Command.POWER_OFF not in fake_fire.received
+    assert fake_fire.state.is_on
+
+
+async def test_refresh_during_the_resend_doesnt_send_another(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    coordinator = loaded.runtime_data
+    await coordinator.async_turn_on()
+    await coordinator.async_turn_off()
+    fake_fire.state.is_on = True  # ignored
+    real_off = coordinator.fireplace.async_turn_off
+
+    async def slow_off() -> None:
+        await coordinator._async_update_data()  # the fire still reads on
+        await real_off()
+
+    with patch.object(coordinator.fireplace, "async_turn_off", slow_off):
+        await _ready(hass, loaded, freezer)
+    assert fake_fire.received.count(Command.POWER_OFF) == 2
+    assert coordinator._verify_off
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
+
+
+async def test_removing_the_fire_clears_its_repairs(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    fake_web: FakeWeb,
+    off_line: OffLine,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _press_off_unanswered(hass, loaded, fake_fire)
+    await _pass(hass, freezer, 4)
+    freezer.move_to("2026-01-01 00:00:00+00:00")
+    fake_web.clock = "12:34"
+    await loaded.runtime_data.async_refresh_web()
+    issues = ir.async_get(hass)
+    assert {i for d, i in issues.issues if d == DOMAIN} == {
+        STILL_ON,
+        f"clock_drift_{SERIAL}",
+    }
+    assert await hass.config_entries.async_remove(loaded.entry_id)
+    assert not [i for d, i in issues.issues if d == DOMAIN]
 
 
 async def test_on_doesnt_cancel_the_check_of_a_later_off(

@@ -289,11 +289,11 @@
     },
     "still_on": {
       "title": "{name} is still on after being turned off",
-      "description": "Home Assistant sent Off twice, and the fireplace still reports that it's burning. Check the fireplace now and turn it off with its remote or at the wall if needed.\n\nThis goes away once the fireplace reports off."
+      "description": "Home Assistant has tried to turn the fireplace off more than once, and it still reports that it's burning. Check the fireplace now and turn it off with its remote or at the wall if needed.\n\nThis goes away once the fireplace reports off."
     },
     "off_never_confirmed": {
       "title": "An earlier Off was never confirmed and {name} is on",
-      "description": "Home Assistant couldn't check that an earlier Off worked, and the fireplace now reports that it's burning. Someone may have lit it since, so Off wasn't sent again. Check the fireplace, and turn it off if it shouldn't be on.\n\nThis goes away once the fireplace reports off."
+      "description": "Home Assistant couldn't confirm that an earlier Off worked, and the fireplace reports that it's burning. Someone may have lit it since, so Home Assistant has stopped trying to turn it off. Check the fireplace, and turn it off if it shouldn't be on.\n\nThis goes away once the fireplace reports off."
     }
   }
 }
