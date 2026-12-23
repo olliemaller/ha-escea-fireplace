@@ -40,9 +40,10 @@ class EsceaPowerSwitch(EsceaEntity, SwitchEntity):
         super().__init__(coordinator, "power")
 
     @property
-    def is_on(self) -> bool:
-        """Return True if the fire is on."""
-        return self.coordinator.data.status.is_on
+    def is_on(self) -> bool | None:
+        """Return True if the fire is on, or None if it doesn't say (error)."""
+        status = self.coordinator.data.status
+        return status.is_on if status.is_on or status.is_off else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Light the fire."""

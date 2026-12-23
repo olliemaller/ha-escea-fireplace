@@ -38,6 +38,7 @@ NATIVE_TEMPERATURES = AwesomeVersion(HA_VERSION) >= AwesomeVersion("2026.11.0")
 
 #: What a Generation 3 fire's reported state means for Home Assistant.
 G3_ACTIONS: dict[FireState, HVACAction] = {
+    FireState.OFF: HVACAction.OFF,
     FireState.STARTING: HVACAction.PREHEATING,
     FireState.RETRYING: HVACAction.PREHEATING,
     FireState.IGNITING: HVACAction.PREHEATING,
@@ -109,12 +110,15 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
         target_temperature = property(_target_temperature)
 
     @property
-    def hvac_mode(self) -> HVACMode:
-        """Return heat or off."""
-        return HVACMode.HEAT if self.coordinator.data.status.is_on else HVACMode.OFF
+    def hvac_mode(self) -> HVACMode | None:
+        """Return heat or off, or None if the fire doesn't say (error)."""
+        status = self.coordinator.data.status
+        if status.is_on:
+            return HVACMode.HEAT
+        return HVACMode.OFF if status.is_off else None
 
     @property
-    def hvac_action(self) -> HVACAction:
+    def hvac_action(self) -> HVACAction | None:
         """Return what the fire is doing.
 
         Generation 3 fires report their state; Generation 2 only on or off.
@@ -123,7 +127,7 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
         status = self.coordinator.data.status
         state = getattr(status, "state", None)
         if state is not None:
-            action = G3_ACTIONS.get(state, HVACAction.OFF)
+            action = G3_ACTIONS.get(state)
         else:
             action = HVACAction.HEATING if status.is_on else HVACAction.OFF
         if action is HVACAction.HEATING and status.flame_effect:

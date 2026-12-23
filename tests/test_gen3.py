@@ -203,6 +203,24 @@ async def test_off_works_after_a_restart_with_impossible_temperatures(
     assert fake_g3.posts[-1] == {"on": "false"}
 
 
+@pytest.mark.parametrize("fire_state", ["error", "something_new"])
+async def test_unclear_state_is_not_shown_as_off(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry, fire_state: str
+) -> None:
+    """It may be burning, so it can still be turned off."""
+    fake_g3.state["state"] = fire_state
+    await g3_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    climate = hass.states.get(CLIMATE)
+    assert climate.state == STATE_UNKNOWN
+    assert climate.attributes.get(ATTR_HVAC_ACTION) is None
+    assert hass.states.get("switch.escea_654321_power").state == STATE_UNKNOWN
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts[-1] == {"on": "false"}
+
+
 async def test_stale_room_temperature(
     hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
 ) -> None:
