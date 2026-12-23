@@ -22,6 +22,7 @@ Safety release. Needs the next aioescea release.
 - The check after an Off, and the lighting window, survive a reload or restart. If the fire can't be checked for 10 minutes, Off isn't sent again, because someone may have lit the fire since.
 - Ethernet fires: every Off is now checked about 68 seconds later, even if the fire last read as off or reads off sooner. A fire just lit with the remote could still read as off, and ignores Off while it lights, so an Off then could leave it burning. A fire lit with the remote, the Escea app or its own timer within about a minute after an Off from Home Assistant is therefore turned off again; turning it on from Home Assistant isn't affected.
 - An Off that failed and got through on the next try still gets its second Off later if the fire ignored it.
+- The second Off, sent when the fire ignored the first, is also tried until it gets through.
 - Removing a fire clears its Repairs issues.
 - If an Off couldn't be checked for 10 minutes and the fire is on, a Repairs issue now says so. Before, only the log did.
 - Maximum run time: a fire that never went off after reaching its limit is turned off again after a reload or restart, even if it was lit over 24 hours ago, instead of getting a new run.

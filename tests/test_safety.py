@@ -628,7 +628,11 @@ async def test_resend_off_fails_quietly(
         coordinator.fireplace, "async_turn_off", side_effect=EsceaProtocolError("x")
     ):
         await _ready(hass, loaded, freezer)
-    assert coordinator._off_resent
+    assert coordinator._verify_off
+    assert not coordinator._off_resent  # it didn't get through
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+    await _pass(hass, freezer, 34)
+    assert not fake_fire.state.is_on
 
 
 async def test_timer_save_after_off_leaves_an_off_fire_alone(
@@ -835,6 +839,33 @@ async def test_off_is_tried_until_it_gets_through(
     assert fake_fire.received.count(Command.POWER_OFF) == 2
     assert not loaded.runtime_data._verify_off
     assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+
+
+async def test_resend_is_tried_until_it_gets_through(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_fire: FakeFire,
+    off_line: OffLine,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The fire answers Off but ignores it while lighting, then the resend gets
+    no answer for a while."""
+    off_line.blocked = False
+    coordinator = loaded.runtime_data
+    await coordinator.async_turn_on()
+    await coordinator.async_turn_off()
+    fake_fire.state.is_on = True  # ignored
+    off_line.blocked = True
+    await _pass(hass, freezer, 76)
+    assert off_line.tries == 1
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+    await _pass(hass, freezer, 120)
+    assert off_line.tries >= 4
+    assert coordinator._verify_off
+    off_line.blocked = False
+    await _pass(hass, freezer, 34)
+    assert not fake_fire.state.is_on
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
 
 
 async def test_off_that_never_gets_through_stops_at_the_limit(

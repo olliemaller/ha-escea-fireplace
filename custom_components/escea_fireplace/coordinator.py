@@ -109,8 +109,8 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
     An Off is checked once the fire is ready, even if sending it failed: if
     the fire doesn't report off, Off is sent once more, and if it's still
     burning after that, a Repairs issue says so. An Off that hasn't got
-    through is tried until it does, up to OFF_CHECK_LIMIT, with the Repairs
-    issue raised from the second failure. The check, and when the fire
+    through, first or resent, is tried until it does, up to OFF_CHECK_LIMIT,
+    with the Repairs issue raised from the second try. The check, and when the fire
     came on, are saved, so a reload or restart doesn't lose them.
     """
 
@@ -293,8 +293,7 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
                 self.config_entry.title,
             )
             # The resend is for an Off that got through, which the fire can ignore.
-            never_sent = self._off_unsent
-            self._off_resent = not never_sent
+            self._off_resent = not self._off_unsent
             self._off_unsent = self._off_sending = True
             try:
                 await self._async_send_off()
@@ -305,7 +304,8 @@ class EsceaBaseCoordinator(DataUpdateCoordinator[EsceaData]):
             finally:
                 self._off_sending = False
             retry_in = 0.0
-            if never_sent and self._off_unsent:
+            if self._off_unsent:
+                self._off_resent = False
                 retry_in = UPDATE_INTERVAL.total_seconds()
                 if status.is_on:
                     async_still_on_issue(self.hass, self.config_entry, still_on=True)
