@@ -28,6 +28,7 @@ Safety release. Needs the next aioescea release.
 - Maximum run time: a fire that never went off after reaching its limit is turned off again after a reload or restart, even if it was lit over 24 hours ago, instead of getting a new run.
 - Wi-Fi fires: a fire that doesn't give its serial number isn't lit (On, Boost and Flame effect give an error), because it could be another fire. Turning off still works.
 - Turning off a fire that hasn't been read as off in the last 35 seconds counts as a real shutdown, because someone may have lit it since: Ethernet fires then can't be turned on for about 66 seconds.
+- Wi-Fi fires: an impossible temperature from the fire shows as unknown. Before, it made the whole reading fail, so after a restart of Home Assistant neither turning off nor the maximum run time worked until the fire sent a good one.
 
 **Fixes**
 

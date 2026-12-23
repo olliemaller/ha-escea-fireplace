@@ -182,6 +182,27 @@ async def test_mode_reads_fire_before_guard(
     assert fake_g3.posts == []
 
 
+async def test_off_works_after_a_restart_with_impossible_temperatures(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry
+) -> None:
+    fake_g3.state |= {
+        "state": "heating",
+        "room_temp_deci_c": float("inf"),
+        "target_temp_deci_c": float("nan"),
+    }
+    await hass.config_entries.async_reload(g3_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(CLIMATE)
+    assert state.state == HVACMode.HEAT
+    assert state.attributes["current_temperature"] is None
+    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert hass.states.get(ROOM).state == STATE_UNKNOWN
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts[-1] == {"on": "false"}
+
+
 async def test_stale_room_temperature(
     hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
 ) -> None:

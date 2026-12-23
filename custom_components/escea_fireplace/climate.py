@@ -95,10 +95,11 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
             return None
         return status.room_temperature
 
-    def _target_temperature(self) -> float:
+    def _target_temperature(self) -> float | None:
         """Return the target, or the held one while the fire lights."""
         data = self.coordinator.data
-        return float(data.pending.get("temperature", data.status.target_temperature))
+        target = data.pending.get("temperature", data.status.target_temperature)
+        return None if target is None else float(target)
 
     if NATIVE_TEMPERATURES:  # pragma: no cover - depends on the HA version
         native_current_temperature = property(_room_temperature)
