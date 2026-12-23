@@ -118,6 +118,22 @@ async def test_reload_carries_on_counting(
     assert fake_g3.posts == [OFF]
 
 
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), None])
+async def test_restart_with_impossible_temperatures_carries_on_counting(
+    hass: HomeAssistant, fake_g3: FakeG3, freezer: FrozenDateTimeFactory, bad: object
+) -> None:
+    fake_g3.state["state"] = "heating"
+    entry = await _setup(hass, hours=2)
+    await _wait(hass, freezer, 90)
+    fake_g3.state.update(room_temp_deci_c=bad, target_temp_deci_c=bad)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _wait(hass, freezer, 28)
+    assert fake_g3.posts == []
+    await _wait(hass, freezer, 3)
+    assert fake_g3.posts == [OFF]
+
+
 async def test_restart_uses_the_saved_start(
     hass: HomeAssistant,
     fake_g3: FakeG3,
