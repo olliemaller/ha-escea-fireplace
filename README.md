@@ -176,9 +176,9 @@ The fire is gas, so turning it off is treated differently from everything else.
 
 - **Off jumps the queue.** An Off is sent ahead of any change still waiting to go, and is never held or refused.
 - **Nothing sent after an Off can relight the fire.** If you turn it on and straight off again, or pick Boost or Flame effect while Off is being sent, the later command is dropped rather than lighting a fire you just turned off. Wi-Fi fires get the same check for Boost and Flame effect.
-- **Nothing that can light the fire is resent blindly.** If the fire's reply is lost, its state is read first. If it reads off, someone may have turned it off since, so it's left off and you get an error.
-- **Every Off is checked**, even one that failed to send: about 68 seconds later on Ethernet fires, once they're ready, and about 30 seconds later on Wi-Fi fires. If the fire doesn't report off, Off is sent once more; if it's still burning after that, a Repairs issue says the fire won't turn off. The check survives a restart. Modes held during the lighting window are dropped.
-- **Timer saves can't undo an Off.** The fire's timer form also carries its power switch, so timers can't be saved while an Off is being checked (about a minute). A save that hasn't gone yet is stopped if you turn the fire off; after one that has, the fire is read and turned off again if the form relit it.
+- **Nothing that can light the fire is resent blindly.** If an Ethernet fire's reply is lost, its state is read first. If it reads off, someone may have turned it off since, so it's left off and you get an error. Wi-Fi fires are sent the command once, and you get an error if they don't answer.
+- **Every Off is checked**, even one that failed to send: about 68 seconds later on Ethernet fires, once they're ready, and about 30 seconds later on Wi-Fi fires. If the fire doesn't report off, Off is sent once more; if it's still burning after that, a Repairs issue says the fire won't turn off. The check survives a restart, but if the fire can't be checked for 10 minutes, Off isn't sent again, since someone may have lit it. Modes held during the lighting window are dropped.
+- **Timer saves can't undo an Off.** The fire's timer form also carries its power switch, so timers can't be saved while the fire still reads on after an Off (up to about a minute). A save that hasn't gone yet is stopped if you turn the fire off; after one that has, the fire is read and turned off again if the form relit it.
 - **Unavailable means unavailable.** A good read of the web page doesn't mark the entities available while the fire itself isn't answering. The serial number is checked before anything that can light the fire is sent. If DHCP has given the fire's address to a different fire, the entities go unavailable and commands are refused until the right fire is found.
 
 ## Automations
@@ -263,7 +263,7 @@ The fire's web page is slow, often 10 to 20 seconds a page. If it doesn't answer
 ### How the maximum run time counts
 
 - The count starts when Home Assistant sees the fire on, and stops when it sees it off. Turning the fire off and on again starts a fresh count. On Wi-Fi fires, an error or unknown state doesn't stop it.
-- The start time is saved, so the count carries on over a reload or restart. Home Assistant can't tell whether someone turned the fire off and on while it was down, so the fire can be turned off early after a restart, and straight away if it's past the limit.
+- The start time is saved, so the count carries on over a reload or restart. Home Assistant can't tell whether someone turned the fire off and on while it was down, so the fire can be turned off early after a restart, and straight away if it's past the limit. A saved start over 24 hours old is ignored.
 - When it acts, it logs a warning and fires an `escea_fireplace_auto_off` event with the fire's `name`, `entry_id` and `hours`. If the fire doesn't answer, it tries again every 30 seconds; if it's still on afterwards, every 2 minutes. After three tries a Repairs issue says the fire won't turn off.
 
 ## Run hours and gas use
