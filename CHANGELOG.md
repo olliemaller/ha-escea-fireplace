@@ -14,12 +14,17 @@ Safety release. Needs the next aioescea release.
 - An Off that fails is tried again as soon as the fire answers, and raises the Repairs issue if the fire is still burning after that. Before, you only got the error.
 - Off no longer waits for another command to the thermostat or a timer switch to finish.
 - Wi-Fi fires: Off goes ahead of anything queued, is retried if the fire doesn't answer, and is checked afterwards like on Ethernet fires, with the same Repairs issue.
-- Wi-Fi fires: the serial number is checked on every read, so if DHCP gives the address to another fire, the entities go unavailable and commands are refused. A reply without a serial number isn't treated as another fire.
+- Wi-Fi fires: the serial number is checked on every read, so if DHCP gives the address to another fire, the entities go unavailable and commands are refused. A reply without a serial number doesn't make the entities unavailable.
 - Before anything that can light an Ethernet fire is sent, or a timer saved, its serial number is checked, not only every 10 minutes.
 - Timers can't be saved while the fire still reads on after an Off (up to about a minute), because the timer form also carries the power switch. An Off is also checked for right as the form is sent.
-- Maximum run time: an error or unknown state on a Wi-Fi fire no longer stops the count. The start time is saved, so a reload or restart carries on counting instead of starting again. A fire past its limit when Home Assistant starts is turned off then, even if someone relit it while Home Assistant was down. A saved start over 24 hours old is ignored.
+- Maximum run time: an error or unknown state on a Wi-Fi fire no longer stops the count. The start time is saved, so a reload or restart carries on counting instead of starting again. A fire past its limit when Home Assistant starts is turned off then, even if someone relit it while Home Assistant was down. A saved start over 24 hours old is ignored, unless the limit had already been reached.
 - Maximum run time: a Wi-Fi fire lit again straight from an error state after the limit gets a new run, instead of being turned off about 2 minutes later.
-- The check after an Off, and the lighting window, survive a reload or restart. If the fire can't be checked for 10 minutes, Off isn't sent again, because someone may have lit the fire since; the log says so.
+- The check after an Off, and the lighting window, survive a reload or restart. If the fire can't be checked for 10 minutes, Off isn't sent again, because someone may have lit the fire since.
+- Ethernet fires: every Off is now checked about 68 seconds later, even if the fire last read as off or reads off sooner. A fire just lit with the remote could still read as off, and ignores Off while it lights, so an Off then could leave it burning. A fire lit with the remote within about a minute after an Off from Home Assistant is therefore turned off again; turning it on from Home Assistant isn't affected.
+- An Off that failed and got through on the next try still gets its second Off later if the fire ignored it.
+- If an Off couldn't be checked for 10 minutes and the fire is on, a Repairs issue now says so. Before, only the log did.
+- Maximum run time: a fire that never went off after reaching its limit is turned off again after a reload or restart, even if it was lit over 24 hours ago, instead of getting a new run.
+- Wi-Fi fires: a fire that doesn't give its serial number isn't lit (On, Boost and Flame effect give an error), because it could be another fire. Turning off still works.
 - Turning off a fire that hasn't been read as off in the last 35 seconds counts as a real shutdown, because someone may have lit it since: Ethernet fires then can't be turned on for about 66 seconds.
 
 ## 0.5.0
