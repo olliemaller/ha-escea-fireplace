@@ -15,7 +15,11 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.escea_fireplace.const import CONF_WEB_ENABLED, DOMAIN
+from custom_components.escea_fireplace.const import (
+    CONF_SERIAL,
+    CONF_WEB_ENABLED,
+    DOMAIN,
+)
 from custom_components.escea_fireplace.coordinator import clock_drift_minutes
 from custom_components.escea_fireplace.transport import async_get_transport
 from homeassistant.components.climate import (
@@ -379,6 +383,9 @@ async def test_port_in_use(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.SETUP_RETRY
         assert ir.async_get(hass).async_get_issue(DOMAIN, "port_in_use")
+    # The only Ethernet fire is gone, so nothing needs the port any more.
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "port_in_use") is None
 
 
 @pytest.mark.skipif(not hasattr(socket, "SO_REUSEPORT"), reason="no SO_REUSEPORT")
@@ -402,6 +409,19 @@ async def test_conflict_with_core_escea(
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "conflict_escea")
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "conflict_escea") is None
+
+
+async def test_conflict_stays_while_another_fire_is_set_up(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    MockConfigEntry(domain="escea").add_to_hass(hass)
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    other = MockConfigEntry(domain=DOMAIN, unique_id="7", data={CONF_SERIAL: 7})
+    other.add_to_hass(hass)
+    await hass.config_entries.async_remove(other.entry_id)
     assert ir.async_get(hass).async_get_issue(DOMAIN, "conflict_escea")
 
 

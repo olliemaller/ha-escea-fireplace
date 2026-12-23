@@ -78,6 +78,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> bo
 async def async_remove_entry(hass: HomeAssistant, entry: EsceaConfigEntry) -> None:
     """Delete the fire's saved state and Repairs issues."""
     async_clear_issues(hass, entry)
+    if not any(
+        other.data.get(CONF_GENERATION, GEN2) == GEN2
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):  # no Ethernet fire left to need UDP 3300
+        ir.async_delete_issue(hass, DOMAIN, "port_in_use")
+        for domain in CONFLICTING_DOMAINS:
+            ir.async_delete_issue(hass, DOMAIN, f"conflict_{domain}")
     await async_get_store(hass, entry).async_remove()
 
 

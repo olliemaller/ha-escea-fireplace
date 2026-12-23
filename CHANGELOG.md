@@ -32,6 +32,7 @@ Safety release. Needs the next aioescea release.
 **Fixes**
 
 - Turning off reading the web page clears the Repairs issue about the fire's clock, which could no longer notice the clock being put right.
+- Removing the last Ethernet fire clears the Repairs issues about UDP port 3300 and another Escea integration.
 
 ## 0.5.0
 
