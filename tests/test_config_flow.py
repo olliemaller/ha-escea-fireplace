@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.escea_fireplace.const import (
+    CONF_LIGHTING_LOCK,
     CONF_MAC,
     CONF_MAX_RUN_HOURS,
     CONF_PIN,
@@ -232,6 +233,7 @@ async def test_options(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
+        CONF_LIGHTING_LOCK: False,
         CONF_MAX_RUN_HOURS: 3,
         CONF_WEB_ENABLED: False,
         CONF_WEB_INTERVAL: 15,

@@ -27,7 +27,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import EsceaAnyCoordinator, EsceaConfigEntry
 from .entity import EsceaEntity
 
-PARALLEL_UPDATES = 1
+# aioescea sends one request at a time, Off first. A limit here would make Off wait.
+PARALLEL_UPDATES = 0
 
 PRESETS = [mode.value for mode in FireMode]
 
@@ -37,6 +38,7 @@ NATIVE_TEMPERATURES = AwesomeVersion(HA_VERSION) >= AwesomeVersion("2026.11.0")
 
 #: What a Generation 3 fire's reported state means for Home Assistant.
 G3_ACTIONS: dict[FireState, HVACAction] = {
+    FireState.OFF: HVACAction.OFF,
     FireState.STARTING: HVACAction.PREHEATING,
     FireState.RETRYING: HVACAction.PREHEATING,
     FireState.IGNITING: HVACAction.PREHEATING,
@@ -94,10 +96,11 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
             return None
         return status.room_temperature
 
-    def _target_temperature(self) -> float:
+    def _target_temperature(self) -> float | None:
         """Return the target, or the held one while the fire lights."""
         data = self.coordinator.data
-        return float(data.pending.get("temperature", data.status.target_temperature))
+        target = data.pending.get("temperature", data.status.target_temperature)
+        return None if target is None else float(target)
 
     if NATIVE_TEMPERATURES:  # pragma: no cover - depends on the HA version
         native_current_temperature = property(_room_temperature)
@@ -107,12 +110,15 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
         target_temperature = property(_target_temperature)
 
     @property
-    def hvac_mode(self) -> HVACMode:
-        """Return heat or off."""
-        return HVACMode.HEAT if self.coordinator.data.status.is_on else HVACMode.OFF
+    def hvac_mode(self) -> HVACMode | None:
+        """Return heat or off, or None if the fire doesn't say (error)."""
+        status = self.coordinator.data.status
+        if status.is_on:
+            return HVACMode.HEAT
+        return HVACMode.OFF if status.is_off else None
 
     @property
-    def hvac_action(self) -> HVACAction:
+    def hvac_action(self) -> HVACAction | None:
         """Return what the fire is doing.
 
         Generation 3 fires report their state; Generation 2 only on or off.
@@ -121,7 +127,7 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
         status = self.coordinator.data.status
         state = getattr(status, "state", None)
         if state is not None:
-            action = G3_ACTIONS.get(state, HVACAction.OFF)
+            action = G3_ACTIONS.get(state)
         else:
             action = HVACAction.HEATING if status.is_on else HVACAction.OFF
         if action is HVACAction.HEATING and status.flame_effect:
@@ -160,6 +166,13 @@ class EsceaClimate(EsceaEntity, ClimateEntity):
     async def async_turn_off(self) -> None:
         """Turn the fire off."""
         await self.coordinator.async_turn_off()
+
+    async def async_toggle(self) -> None:
+        """Light the fire only if it says it is off: in an error it may be burning."""
+        if self.hvac_mode is HVACMode.OFF:
+            await self.coordinator.async_turn_on(toggle=True)
+        else:
+            await self.coordinator.async_turn_off()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target, turning on or off first if a mode was given."""

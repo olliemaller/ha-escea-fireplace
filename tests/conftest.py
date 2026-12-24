@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from dataclasses import dataclass, field
 import functools
 import hashlib
@@ -229,7 +229,10 @@ def fake_web(
         *,
         token: str | None,
         timeout: float,
+        guard: Callable[[], None] | None = None,
     ) -> str:
+        if guard is not None:
+            guard()
         reply = await web.handle("post", URL(f"http://{client.host}/{path}"), data)
         if reply.exc is not None:
             raise EsceaConnectionError(f"POST /{path} failed: {reply.exc!r}")
@@ -295,6 +298,8 @@ class FakeG3:
         }
     )
     posts: list[dict[str, str]] = field(default_factory=list)
+    #: Answer Off but keep burning.
+    ignore_off: bool = False
 
     async def handle(
         self, method: str, url: URL, data: Any
@@ -303,7 +308,7 @@ class FakeG3:
             return AiohttpClientMockResponse(method, url, json=self.state)
         params = dict(url.query)
         self.posts.append(params)
-        if "on" in params:
+        if "on" in params and not (self.ignore_off and params["on"] == "false"):
             self.state["state"] = (
                 "starting" if params["on"] == "true" else "shutting_down"
             )
