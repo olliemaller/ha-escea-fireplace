@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Safety release. Needs the next aioescea release.
+Safety release. Needs aioescea 0.4.0.
 
 **Added**
 
