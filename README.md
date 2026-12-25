@@ -63,7 +63,7 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | **Repairs** | Tells you if the fire is still burning after being turned off, if the fire's clock has drifted (so its timers run late), or if another Escea integration is fighting over the network port. |
 | **Maximum run time** | Optional: turns the fire off after it has been on for 1 to 12 hours, in case it's left on. |
 | **Fault alerts** | Wi-Fi fires: a Fault event when the fire has to retry lighting, goes into error, or stores a new error, so you can send yourself a notification. |
-| **Safe by design** | Never re-sends an old command, so it can't re-light a fire someone turned off with the remote or the Escea app. Won't light the fire just because you picked a mode. Turning off is never refused, goes first, and nothing sent after it can relight the fire. See [Safety](#safety-off-always-wins). |
+| **Safe by design** | Never re-sends old settings, so a missed update can't re-light a fire someone turned off with the remote or the Escea app. One gap, on Ethernet fires: if the reply to On, Boost or Flame effect is lost, 0.5.0 sends that command again, up to twice, a few seconds apart, which could re-light a fire turned off in those seconds. The next release closes it. Won't light the fire just because you picked a mode. Turning off is never refused, goes first, and nothing sent after it can relight the fire. See [Safety](#safety-off-always-wins). |
 
 ## Which integration is right for you?
 
@@ -77,7 +77,7 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | Finds new fires automatically | ✓ (DHCP) | ✓ (broadcast) | |
 | Follows IP address changes | ✓ | ✓ | |
 | Clock drift warning | ✓ | | |
-| Can't re-light a fire turned off elsewhere | ✓ | [No](https://github.com/lazdavila/pescea/issues/8) | ✓ |
+| Doesn't re-send old settings after a missed status update | ✓ (but see the lost-reply gap in 0.5.0 above) | [No](https://github.com/lazdavila/pescea/issues/8) | ✓ |
 
 **Use only one.** Escea fires always reply to UDP port 3300, so only one program per computer hears each fire, even when the port is shared. Remove the built-in Escea integration (and the old snikch custom component) before adding this one. This integration warns you in Repairs if it finds another.
 
@@ -96,7 +96,7 @@ That's it for Ethernet fires. On most of them the web page login is the serial n
 
 ### Requirements
 
-- **Home Assistant 2025.8 or later.** Version 0.4.0 installs **aioescea 0.2.0**, the library release that makes Off always win; Home Assistant installs it for you.
+- **Home Assistant 2025.8 or later.** Version 0.5.0 installs **aioescea 0.3.0**; Home Assistant installs it for you.
 - **Ethernet fires:** Home Assistant on the same network, or able to reach the fire on UDP 3300 (and TCP 80 for timers and diagnostics). Search only works on the same network; across VLANs, type the IP address. Your **router must answer pings** from the LAN: the fire pings its gateway every 50 seconds and restarts its network connection if there's no reply.
 - **Wi-Fi fires:** 2.4 GHz Wi-Fi, firmware 1.5.9 or later, NCAPI turned on, a DHCP reservation, and Home Assistant able to reach the fire on TCP 80.
 
