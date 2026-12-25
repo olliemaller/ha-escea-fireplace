@@ -77,7 +77,7 @@ Both protocols come from Escea: the LAN protocol specification (v0.3, still curr
 | Finds new fires automatically | ✓ (DHCP) | ✓ (broadcast) | |
 | Follows IP address changes | ✓ | ✓ | |
 | Clock drift warning | ✓ | | |
-| Doesn't re-send old settings after a missed update | ✓ | [No](https://github.com/lazdavila/pescea/issues/8) | ✓ |
+| Doesn't re-send old settings after a missed status update | ✓ (but see the lost-reply gap in 0.5.0 above) | [No](https://github.com/lazdavila/pescea/issues/8) | ✓ |
 
 **Use only one.** Escea fires always reply to UDP port 3300, so only one program per computer hears each fire, even when the port is shared. Remove the built-in Escea integration (and the old snikch custom component) before adding this one. This integration warns you in Repairs if it finds another.
 
