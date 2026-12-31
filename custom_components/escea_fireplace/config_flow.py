@@ -38,6 +38,7 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .const import (
     CONF_GENERATION,
+    CONF_LIGHTING_LOCK,
     CONF_MAC,
     CONF_MAX_RUN_HOURS,
     CONF_PIN,
@@ -54,7 +55,7 @@ from .const import (
     MIN_WEB_INTERVAL_MINUTES,
     NCAPI_PROBE_TIMEOUT,
 )
-from .coordinator import EsceaConfigEntry
+from .coordinator import EsceaConfigEntry, g3_serial
 from .transport import async_discover_fireplaces, async_identify
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,9 +158,7 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Add a Generation 3 fire. No web page login is needed."""
         await self.async_set_unique_id(status.serial)
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-        serial: int | str = (
-            int(status.serial) if status.serial.isdigit() else status.serial
-        )
+        serial = g3_serial(status.serial)
         data: dict[str, Any] = {
             CONF_HOST: host,
             CONF_SERIAL: serial,
@@ -465,7 +464,7 @@ class EsceaConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EsceaOptionsFlow(OptionsFlowWithReload):
-    """The maximum run time, and for Ethernet fires, the web page."""
+    """The lighting lock and maximum run time, and for Ethernet fires, the web page."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -475,6 +474,9 @@ class EsceaOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(data=user_input)
         options = self.config_entry.options
         schema: dict[Any, Any] = {
+            vol.Required(
+                CONF_LIGHTING_LOCK, default=options.get(CONF_LIGHTING_LOCK, False)
+            ): bool,
             vol.Required(
                 CONF_MAX_RUN_HOURS, default=options.get(CONF_MAX_RUN_HOURS, 0)
             ): selector.NumberSelector(

@@ -35,12 +35,18 @@ CONF_WEB_INTERVAL = "web_interval"
 #: Turn the fire off after this many hours of running. 0 is off.
 CONF_MAX_RUN_HOURS = "max_run_hours"
 MAX_RUN_HOURS = 12
+#: Refuse to light the fire from Home Assistant. Off always works.
+CONF_LIGHTING_LOCK = "lighting_lock"
 #: Fired on the event bus when the maximum run time turns the fire off.
 EVENT_AUTO_OFF = f"{DOMAIN}_auto_off"
 
 #: UDP status poll. The fire answers in milliseconds; 30 s keeps the remote
 #: and app changes showing up quickly without loading the controller.
 UPDATE_INTERVAL = timedelta(seconds=30)
+
+#: An Off not confirmed this long after it could be is no longer checked:
+#: someone may have lit the fire since.
+OFF_CHECK_LIMIT = timedelta(minutes=10)
 
 #: The web page is fragile (one connection at a time, can stop answering
 #: until the fire is power cycled), so it's read every few minutes at most.

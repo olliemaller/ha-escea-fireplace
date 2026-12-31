@@ -18,7 +18,7 @@ git clone https://github.com/olliemaller/ha-escea-fireplace
 cd ha-escea-fireplace
 python -m venv .venv && . .venv/bin/activate
 pip install pytest-homeassistant-custom-component pytest-cov ruff mypy
-pip install aioescea==0.3.0  # the version pinned in manifest.json
+pip install aioescea==0.4.0  # the version pinned in manifest.json
 pytest
 ruff check custom_components tests
 ```

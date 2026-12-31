@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import patch
 
 from aioescea import EsceaConnectionError, FireMode
 import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.escea_fireplace.const import (
@@ -42,6 +47,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import G3_HOST, FakeG3
@@ -174,6 +180,99 @@ async def test_mode_reads_fire_before_guard(
             blocking=True,
         )
     assert fake_g3.posts == []
+
+
+async def test_off_works_after_a_restart_with_impossible_temperatures(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry
+) -> None:
+    fake_g3.state |= {
+        "state": "heating",
+        "room_temp_deci_c": float("inf"),
+        "target_temp_deci_c": float("nan"),
+    }
+    await hass.config_entries.async_reload(g3_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(CLIMATE)
+    assert state.state == HVACMode.HEAT
+    assert state.attributes["current_temperature"] is None
+    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert hass.states.get(ROOM).state == STATE_UNKNOWN
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts[-1] == {"on": "false"}
+
+
+@pytest.mark.parametrize("fire_state", ["error", "something_new"])
+async def test_unclear_state_is_not_shown_as_off(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry, fire_state: str
+) -> None:
+    """It may be burning, so it can still be turned off."""
+    fake_g3.state["state"] = fire_state
+    await g3_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    climate = hass.states.get(CLIMATE)
+    assert climate.state == STATE_UNKNOWN
+    assert climate.attributes.get(ATTR_HVAC_ACTION) is None
+    assert hass.states.get("switch.escea_654321_power").state == STATE_UNKNOWN
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts[-1] == {"on": "false"}
+
+
+@pytest.mark.parametrize("entity_id", [CLIMATE, "switch.escea_654321_power"])
+async def test_toggle_in_an_unclear_state_turns_off(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry, entity_id: str
+) -> None:
+    """A toggle never lights a fire that may already be burning."""
+    fake_g3.state["state"] = "error"
+    await g3_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    fake_g3.posts.clear()
+    await hass.services.async_call(
+        entity_id.split(".")[0], "toggle", {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+    assert fake_g3.posts
+    assert all(post == {"on": "false"} for post in fake_g3.posts)
+
+
+@pytest.mark.parametrize("entity_id", [CLIMATE, "switch.escea_654321_power"])
+@pytest.mark.parametrize(
+    ("fire_state", "sent"),
+    [
+        ("error", "false"),
+        ("something_new", "false"),
+        ("heating", "false"),  # lit with the remote
+        ("shutting_down", "false"),  # a second tap to make sure it goes out
+        ("off", "true"),
+        ("cool_down", "true"),
+    ],
+)
+async def test_toggle_goes_by_the_fire_not_the_last_poll(
+    hass: HomeAssistant,
+    fake_g3: FakeG3,
+    g3_entry: MockConfigEntry,
+    entity_id: str,
+    fire_state: str,
+    sent: str,
+) -> None:
+    assert hass.states.get(entity_id).state == STATE_OFF
+    fake_g3.state["state"] = fire_state
+    await hass.services.async_call(
+        entity_id.split(".")[0], "toggle", {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+    assert fake_g3.posts == [{"on": sent}]
+
+
+async def test_on_in_an_error_state_still_lights(
+    hass: HomeAssistant, fake_g3: FakeG3, g3_entry: MockConfigEntry
+) -> None:
+    fake_g3.state["state"] = "error"
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: CLIMATE}, blocking=True
+    )
+    assert fake_g3.posts == [{"on": "true"}]
 
 
 async def test_stale_room_temperature(
@@ -333,3 +432,209 @@ async def test_flame_effect_shows_idle(
     await g3_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(CLIMATE).attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+
+
+# Off is checked, and only our own fire is lit --------------------------------
+
+ON = {"on": "true"}
+OFF = {"on": "false"}
+STILL_ON = "still_on_654321"
+
+
+async def _wait(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_failed_off_is_sent_again(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The user sees the error, and Off is still tried again."""
+    fake_g3.state["state"] = "heating"
+    coordinator = g3_entry.runtime_data
+    await coordinator.async_refresh()
+    with (
+        patch.object(
+            coordinator.client, "async_set", side_effect=EsceaConnectionError("x")
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    await _wait(hass, freezer, 3)
+    assert fake_g3.posts == [OFF]
+    assert hass.states.get(CLIMATE).state == HVACMode.OFF
+
+
+async def test_ignored_off_is_sent_again_then_raised(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    fake_g3.state["state"] = "heating"
+    fake_g3.ignore_off = True
+    coordinator = g3_entry.runtime_data
+    await coordinator.async_turn_off()
+    assert fake_g3.posts == [OFF]
+    await _wait(hass, freezer, 33)
+    assert fake_g3.posts == [OFF, OFF]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
+    await _wait(hass, freezer, 33)
+    assert fake_g3.posts == [OFF, OFF]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is not None
+
+    fake_g3.state["state"] = "off"  # turned off with the remote
+    await coordinator.async_refresh()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
+
+
+async def test_relit_after_a_confirmed_off_is_left_alone(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    fake_g3.state["state"] = "heating"
+    await g3_entry.runtime_data.async_turn_off()
+    fake_g3.state["state"] = "starting"  # lit with the remote
+    await _wait(hass, freezer, 33)
+    assert fake_g3.posts == [OFF]
+
+
+async def test_another_fire_at_the_address(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
+) -> None:
+    """DHCP gave the address to another fire: it's never lit."""
+    coordinator = g3_entry.runtime_data
+    fake_g3.state.update(serial_number="111111", state="heating")
+    for command in (
+        coordinator.async_turn_on(),
+        coordinator.async_set_mode(FireMode.BOOST),
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await command
+        assert err.value.translation_key == "wrong_fireplace"
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == STATE_UNAVAILABLE
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_set_temperature(30)
+    assert fake_g3.posts == []
+
+    fake_g3.state["serial_number"] = "654321"
+    await coordinator.async_turn_on()
+    assert fake_g3.posts == [ON]
+
+
+async def test_off_while_turning_on_wins(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
+) -> None:
+    """An Off pressed while On reads the fire first."""
+    coordinator = g3_entry.runtime_data
+    real_status = coordinator.client.async_get_status
+
+    async def off_while_reading():  # type: ignore[no-untyped-def]
+        status = await real_status()
+        if not fake_g3.posts:
+            await coordinator.async_turn_off()
+        return status
+
+    with (
+        patch.object(coordinator.client, "async_get_status", off_while_reading),
+        pytest.raises(ServiceValidationError),
+    ):
+        await coordinator.async_turn_on()
+    assert fake_g3.posts == [OFF]
+
+
+async def test_reply_without_a_serial_number(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3
+) -> None:
+    """It isn't another fire, but it doesn't clear one that was seen either."""
+    coordinator = g3_entry.runtime_data
+    fake_g3.state.update(serial_number="", state="heating")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == HVACMode.HEAT
+    await coordinator.async_turn_off()
+    assert fake_g3.posts == [OFF]
+
+    fake_g3.state["serial_number"] = "111111"
+    await coordinator.async_refresh()
+    fake_g3.state["serial_number"] = ""
+    with pytest.raises(HomeAssistantError) as err:
+        await coordinator.async_turn_on()
+    assert err.value.translation_key == "wrong_fireplace"
+    assert fake_g3.posts == [OFF]
+
+
+@pytest.mark.parametrize("serial", ["", None])
+async def test_not_lit_without_a_serial_number(
+    hass: HomeAssistant, g3_entry: MockConfigEntry, fake_g3: FakeG3, serial: str | None
+) -> None:
+    """It could be another fire. Reads and Off still work."""
+    coordinator = g3_entry.runtime_data
+    fake_g3.state.update(serial_number=serial, state="heating")
+    for command in (
+        coordinator.async_turn_on(),
+        coordinator.async_set_mode(FireMode.BOOST),
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await command
+        assert err.value.translation_key == "no_serial"
+    assert fake_g3.posts == []
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == HVACMode.HEAT
+    await coordinator.async_turn_off()
+    assert fake_g3.posts == [OFF]
+
+
+async def test_failed_off_in_error_is_sent_again_soon(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An error state may mean it's burning."""
+    fake_g3.state["state"] = "error"
+    coordinator = g3_entry.runtime_data
+    with (
+        patch.object(
+            coordinator.client, "async_set", side_effect=EsceaConnectionError("x")
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_turn_off()
+    await _wait(hass, freezer, 3)
+    assert fake_g3.posts == [OFF]
+
+
+async def test_old_off_check_is_raised_after_an_outage(
+    hass: HomeAssistant,
+    g3_entry: MockConfigEntry,
+    fake_g3: FakeG3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    fake_g3.state["state"] = "heating"
+    coordinator = g3_entry.runtime_data
+    fake_g3.ignore_off = True
+    with patch.object(
+        coordinator.client, "async_get_status", side_effect=EsceaConnectionError("x")
+    ):
+        await coordinator.async_turn_off()
+        await _wait(hass, freezer, 11 * 60)
+    await coordinator.async_refresh()
+    assert fake_g3.posts == [OFF]
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON)
+    assert issue is not None
+    assert issue.translation_key == "off_never_confirmed"
+    fake_g3.state["state"] = "off"
+    await coordinator.async_refresh()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, STILL_ON) is None
